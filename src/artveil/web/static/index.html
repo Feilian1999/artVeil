@@ -53,7 +53,7 @@
   .fmeta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .badge { font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
   .s-queued, .s-uploading { color: var(--muted); } .s-processing { color: var(--accent); }
-  .s-done { color: var(--ok); } .s-skipped { color: var(--warn); } .s-error { color: var(--err); }
+  .s-done { color: var(--ok); } .s-waiting_glaze { color: var(--accent); } .s-skipped { color: var(--warn); } .s-error { color: var(--err); }
   .link { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; padding: 0; }
   form .field { display: grid; grid-template-columns: 170px 1fr; gap: 6px 16px; align-items: start; margin-bottom: 14px; }
   form label.lbl { padding-top: 7px; font-size: 14px; }
@@ -98,6 +98,24 @@
       <div id="status"><span id="status-text">等待圖片</span><span id="status-count"></span></div>
       <ul class="files" id="files"></ul>
     </div>
+    <div class="panel" id="glaze-panel" hidden>
+      <h2>Glaze</h2>
+      <div class="row" style="justify-content: space-between; flex-wrap: wrap;">
+        <span id="glaze-summary" class="hint">—</span>
+        <span class="row">
+          <button class="btn" id="glaze-open">開啟 Glaze</button>
+          <button class="btn" id="glaze-in">待處理資料夾</button>
+          <button class="btn" id="glaze-out">Glaze 完成資料夾</button>
+          <button class="btn" id="glaze-import">立即匯入</button>
+        </span>
+      </div>
+      <ol class="hint" id="glaze-steps" style="margin: 12px 0 0; padding-left: 20px;">
+        <li>在 Glaze 中按 Select，選取「待處理資料夾」裡的圖</li>
+        <li>把輸出位置（output directory）設為「Glaze 完成資料夾」，按 Run</li>
+        <li>完成後 ArtVeil 會自動加上聲明與簽章，放到上方的輸出位置</li>
+      </ol>
+      <ul class="files" id="glaze-files"></ul>
+    </div>
   </section>
 
   <!-- 設定 -->
@@ -115,7 +133,7 @@
 
       <h2>輸出</h2>
       <div class="field"><label class="lbl" for="output_dir">存放位置</label>
-        <div class="row"><input type="text" id="output_dir" name="output_dir"><button type="button" class="btn" id="pick">選擇…</button></div>
+        <div class="row"><input type="text" id="output_dir" name="output_dir"><button type="button" class="btn pick" data-for="output_dir">選擇…</button></div>
         <div class="sub">處理完的圖片會放在這個資料夾，不存在時會自動建立</div></div>
       <div class="field"><label class="lbl" for="output_format">輸出格式</label>
         <select id="output_format" name="output_format">
@@ -135,12 +153,22 @@
       <div class="field"><label class="lbl" for="tsa_url">時間戳服務</label>
         <input type="text" id="tsa_url" name="tsa_url" placeholder="選填，例如 http://timestamp.digicert.com">
         <div class="sub">會把簽章雜湊送到該服務，換取可信的時間證明</div></div>
-      <div class="field"><span class="lbl">Mist 對抗擾動</span>
-        <label class="check"><input type="checkbox" name="mist_enabled"> 啟用</label>
-        <div class="sub">需要另外安裝 Mist v2；Mac 上非常慢</div></div>
-      <div class="field"><label class="lbl" for="mist_command">Mist 指令</label>
-        <input type="text" id="mist_command" name="mist_command" placeholder="cd ~/tools/mist-v2 && conda run -n mist-v2 accelerate launch attacks/mist.py --instance_data_dir {input_dir} --output_dir {output_dir} … --resize">
-        <div class="sub">必須包含 <code>{input_dir}</code>、<code>{output_dir}</code> 與 <code>--resize</code>（否則會輸出 512×512 的壓縮圖）</div></div>
+      <h2>Glaze 干擾</h2>
+      <div class="field"><span class="lbl">使用 Glaze</span>
+        <label class="check"><input type="checkbox" name="glaze_enabled"> 處理完自動開啟 Glaze，Glaze 完成後自動匯入</label>
+        <div class="sub">防止 AI 模仿畫風。需先安裝 <a href="https://glaze.cs.uchicago.edu/downloads.html" target="_blank" rel="noopener">Glaze App</a>；
+          在 Glaze 中選取「待處理」的圖、輸出到「Glaze 完成」即可</div></div>
+      <div class="field"><label class="lbl" for="glaze_input_dir">待處理資料夾</label>
+        <div class="row"><input type="text" id="glaze_input_dir" name="glaze_input_dir"><button type="button" class="btn pick" data-for="glaze_input_dir">選擇…</button></div>
+        <div class="sub">ArtVeil 準備好的圖放這裡，在 Glaze 中選取這裡的圖</div></div>
+      <div class="field"><label class="lbl" for="glaze_output_dir">Glaze 完成資料夾</label>
+        <div class="row"><input type="text" id="glaze_output_dir" name="glaze_output_dir"><button type="button" class="btn pick" data-for="glaze_output_dir">選擇…</button></div>
+        <div class="sub">在 Glaze 中把輸出位置設成這裡；三個資料夾必須不同</div></div>
+      <div class="field"><label class="lbl" for="glaze_app">Glaze App 路徑</label>
+        <input type="text" id="glaze_app" name="glaze_app" placeholder="留空自動尋找">
+        <div class="sub" id="glaze-app-found"></div></div>
+      <div class="field"><span class="lbl">自動匯入</span>
+        <label class="check"><input type="checkbox" name="glaze_auto_import"> 偵測到 Glaze 完成的檔案就自動加上聲明與簽章</label></div>
 
       <h2>保留的原始資訊</h2>
       <div class="field"><span class="lbl">繪圖軟體標記</span>
@@ -220,7 +248,9 @@ async function pickFolder() {
     return r.path;
   } catch (err) { toast(err.message); return null; }
 }
-$("#pick").onclick = async () => { const p = await pickFolder(); if (p) $("#settings").elements.output_dir.value = p; };
+document.querySelectorAll("button.pick").forEach(b => b.onclick = async () => {
+  const p = await pickFolder(); if (p) $("#settings").elements[b.dataset.for].value = p;
+});
 $("#dest-change").onclick = async () => {
   if (!settings?.configured) { showTab("settings"); return; }
   const p = await pickFolder(); if (!p) return;
@@ -246,22 +276,22 @@ input.onchange = () => { if (input.files.length) start([...input.files]); input.
 ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", e => { if (!busy && e.dataTransfer.files.length) start([...e.dataTransfer.files]); });
 
-const LABEL = { queued: "等待中", uploading: "上傳中", processing: "處理中", done: "完成", skipped: "略過", error: "失敗" };
+const LABEL = { queued: "等待中", uploading: "上傳中", processing: "處理中", done: "完成", skipped: "略過", error: "失敗", waiting_glaze: "等待 Glaze" };
 function setBar(pct, cls = "") {
   const bar = $("#bar"); bar.className = "progress " + cls; bar.firstElementChild.style.width = Math.round(pct) + "%";
 }
 function setStatus(text, count = "") { $("#status-text").textContent = text; $("#status-count").textContent = count; }
 
-function renderFiles(files, thumbs) {
-  const ul = $("#files"); ul.innerHTML = "";
+function renderFiles(files, thumbs, ul = $("#files")) {
+  ul.innerHTML = "";
   files.forEach((f, i) => {
     const li = document.createElement("li");
     const img = document.createElement("img"); if (thumbs[f.name]) img.src = thumbs[f.name];
     const mid = document.createElement("div");
     const name = document.createElement("div"); name.className = "fname"; name.textContent = f.name;
     const meta = document.createElement("div"); meta.className = "fmeta";
-    if (f.status === "done") {
-      meta.textContent = `浮水印 ${f.watermark_id || "—"} · `;
+    if (f.status === "done" || f.status === "waiting_glaze") {
+      meta.textContent = `浮水印 ${f.watermark_id || "—"}${f.message ? " · " + f.message : ""} · `;
       const a = document.createElement("button"); a.className = "link"; a.textContent = "在 Finder 中顯示";
       a.onclick = () => reveal(f.output); meta.appendChild(a);
       meta.title = f.output;
@@ -308,13 +338,44 @@ async function poll(id, thumbs) {
     setStatus(job.message, `${job.done} / ${job.total}`);
     if (finished) {
       if (job.status === "finished") toast(job.message);
+      refreshGlaze();
       return;
     }
     await new Promise(r => setTimeout(r, 400));
   }
 }
 
-loadSettings().catch(err => toast(err.message));
+// ---------- Glaze 狀態 ----------
+let lastImportShown = null;
+async function refreshGlaze() {
+  let g;
+  try { g = await api("/api/glaze/status"); } catch { return; }
+  $("#glaze-panel").hidden = !g.enabled;
+  $("#glaze-app-found").textContent = g.app ? `找到：${g.app}` : "找不到 Glaze App，請先安裝";
+  if (!g.enabled) return;
+  window.glazeDirs = g;
+  const parts = [`等待 Glaze：${g.pending.length} 張`];
+  if (g.ready) parts.push(`可匯入：${g.ready} 張`);
+  if (!g.app) parts.push("⚠ 找不到 Glaze App");
+  if (g.message) parts.push(g.message);
+  $("#glaze-summary").textContent = parts.join(" · ");
+  $("#glaze-open").disabled = !g.app;
+  const job = g.import_job;
+  if (job && (job.status === "running" || job.status === "queued" || job.id !== lastImportShown)) {
+    renderFiles(job.files.filter(f => f.name), {}, $("#glaze-files"));
+    if (job.status === "finished" && job.id !== lastImportShown && job.total) toast(job.message);
+    if (job.status === "finished" || job.status === "failed") lastImportShown = job.id;
+  }
+}
+$("#glaze-open").onclick = async () => { try { await api("/api/glaze/open", { method: "POST" }); } catch (e) { toast(e.message); } };
+$("#glaze-in").onclick = () => reveal(window.glazeDirs?.input_dir);
+$("#glaze-out").onclick = () => reveal(window.glazeDirs?.output_dir);
+$("#glaze-import").onclick = async () => {
+  try { await api("/api/glaze/import", { method: "POST" }); refreshGlaze(); } catch (e) { toast(e.message); }
+};
+setInterval(refreshGlaze, 3000);
+
+loadSettings().then(refreshGlaze).catch(err => toast(err.message));
 </script>
 </body>
 </html>

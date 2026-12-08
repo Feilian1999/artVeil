@@ -21,7 +21,7 @@ from pathlib import Path
 from fastapi import Body, FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from .. import __version__, certs, config, pipeline
+from .. import __version__, certs, config, glaze, pending, pipeline
 from ..pipeline import truncate_utf8
 
 STATIC = Path(__file__).parent / "static"
@@ -36,6 +36,9 @@ class State:
         self.lock = threading.Lock()
         # 單一工作執行緒：模型只載入一次，也避免同時跑多個 torch 推論
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artveil")
+        self.import_job: str | None = None  # 最近一次 Glaze 匯入工作
+        self.glaze_message: str | None = None
+        self.stop = threading.Event()
 
 
 def _safe_name(name: str) -> str:
@@ -142,10 +145,12 @@ def create_app(port: int) -> FastAPI:
         cfg = _config_or_none()
         if cfg is None:
             raise HTTPException(400, "尚未設定")
-        root = cfg.output_path().resolve()
+        roots = [cfg.output_path().resolve(), cfg.glaze_input_path().resolve(), cfg.glaze_output_path().resolve()]
         path = Path(str(data.get("path", ""))).expanduser().resolve()
-        if path != root and root not in path.parents:
-            raise HTTPException(403, "只能開啟輸出資料夾內的檔案")
+        if not any(path == r or r in path.parents for r in roots):
+            raise HTTPException(403, "只能開啟 ArtVeil 的輸出與 Glaze 資料夾")
+        if path in roots:
+            path.mkdir(parents=True, exist_ok=True)
         if not path.exists():
             raise HTTPException(404, "找不到檔案")
         if sys.platform != "darwin":
@@ -220,6 +225,83 @@ def create_app(port: int) -> FastAPI:
             # 回傳複本：工作執行緒會同時修改 job，序列化發生在鎖外
             return copy.deepcopy(job)
 
+    # ---------- Glaze ----------
+
+    def _start_import(cfg: config.Config, auto: bool) -> dict:
+        job_id = uuid.uuid4().hex[:12]
+        job = {
+            "id": job_id, "kind": "import", "auto": auto, "status": "queued", "message": "匯入 Glaze 結果…",
+            "output_dir": str(cfg.output_path()), "rejected": [], "files": [], "total": 0, "done": 0,
+        }
+        with state.lock:
+            state.jobs[job_id] = job
+            state.import_job = job_id
+            snapshot = copy.deepcopy(job)
+        state.worker.submit(_run_import, state, job, cfg)
+        return snapshot
+
+    def _import_running() -> bool:
+        with state.lock:
+            j = state.jobs.get(state.import_job or "")
+            return bool(j and j["status"] in ("queued", "running"))
+
+    @app.get("/api/glaze/status")
+    def glaze_status():
+        cfg = _config_or_none()
+        if cfg is None:
+            return {"enabled": False}
+        app_path = glaze.find_app(cfg)
+        recs = pending.all_records()
+        with state.lock:
+            latest = copy.deepcopy(state.jobs.get(state.import_job or ""))
+            message = state.glaze_message
+        return {
+            "enabled": cfg.glaze_enabled,
+            "auto_import": cfg.glaze_auto_import,
+            "app": str(app_path) if app_path else None,
+            "input_dir": str(cfg.glaze_input_path()),
+            "output_dir": str(cfg.glaze_output_path()),
+            "pending": [{"id": r["id"], "title": r["title"], "created": r["created"]} for r in recs],
+            "ready": len(glaze.ready_files(cfg)),
+            "import_job": latest,
+            "message": message,
+        }
+
+    @app.post("/api/glaze/open")
+    def glaze_open():
+        cfg = _config_or_none()
+        if cfg is None:
+            raise HTTPException(400, "尚未設定")
+        try:
+            app_path = glaze.launch(cfg)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, "app": str(app_path)}
+
+    @app.post("/api/glaze/import")
+    def glaze_import():
+        cfg = _config_or_none()
+        if cfg is None:
+            raise HTTPException(400, "尚未設定")
+        if _import_running():
+            raise HTTPException(409, "已經在匯入中")
+        return _start_import(cfg, auto=False)
+
+    def watch_glaze_output():
+        """網頁介面開著時，每幾秒檢查一次 Glaze 輸出資料夾，有完成的檔案就自動匯入。"""
+        while not state.stop.wait(3):
+            try:
+                cfg = _config_or_none()
+                if not (cfg and cfg.glaze_enabled and cfg.glaze_auto_import):
+                    continue
+                if not _import_running() and glaze.ready_files(cfg):
+                    _start_import(cfg, auto=True)
+            except Exception as e:  # 監看失敗不能讓伺服器掛掉
+                with state.lock:
+                    state.glaze_message = f"自動匯入檢查失敗：{e}"
+
+    app.state.start_watcher = lambda: threading.Thread(target=watch_glaze_output, daemon=True).start()
+
     def warm_up():
         # 先在背景載入浮水印模型，第一張圖就不用等
         cfg = _config_or_none()
@@ -230,6 +312,36 @@ def create_app(port: int) -> FastAPI:
 
     state.worker.submit(warm_up)
     return app
+
+
+FINISHED = ("done", "skipped", "error", "waiting_glaze")
+
+
+def _run_import(state: State, job: dict, cfg: config.Config) -> None:
+    def on_event(e: dict) -> None:
+        with state.lock:
+            if e["type"] == "start":
+                job["total"] = e["total"]
+                job["files"] = [{"name": "", "status": "queued"} for _ in range(e["total"])]
+            elif e["type"] == "file":
+                row = job["files"][e["index"]]
+                row.update({k: v for k, v in e.items() if k not in ("type", "index")})
+                if e["status"] == "processing":
+                    job["message"] = f"匯入中：{e['name']}"
+                else:
+                    job["done"] = sum(r["status"] in FINISHED for r in job["files"])
+
+    with state.lock:
+        job["status"] = "running"
+    try:
+        results = pipeline.import_glazed(cfg, on_event=on_event)
+        with state.lock:
+            job["status"] = "finished"
+            job["message"] = f"已匯入 {len(results)} 張 Glaze 結果" if job["total"] else "沒有可匯入的 Glaze 結果"
+    except BaseException as e:
+        with state.lock:
+            job["status"] = "failed"
+            job["message"] = str(e) or type(e).__name__
 
 
 def _run_job(state: State, job: dict, cfg: config.Config, paths, names, tmp: Path) -> None:
@@ -243,7 +355,7 @@ def _run_job(state: State, job: dict, cfg: config.Config, paths, names, tmp: Pat
                 if e["status"] == "processing":
                     job["message"] = f"處理中：{e['name']}"
                 else:
-                    job["done"] = sum(r["status"] in ("done", "skipped", "error") for r in job["files"])
+                    job["done"] = sum(r["status"] in FINISHED for r in job["files"])
 
     with state.lock:
         job["status"] = "running"
@@ -253,8 +365,19 @@ def _run_job(state: State, job: dict, cfg: config.Config, paths, names, tmp: Pat
         pipeline.protect(cfg, paths, out_dir, conflict="rename", on_event=on_event, names=names)
         with state.lock:
             ok = sum(r["status"] == "done" for r in job["files"])
+            waiting = sum(r["status"] == "waiting_glaze" for r in job["files"])
             job["status"] = "finished"
             job["message"] = f"完成 {ok} / {job['total']} 張"
+        if waiting:
+            msg = f"已準備 {waiting} 張，請在 Glaze 中處理（完成後會自動匯入）"
+            try:
+                glaze.launch(cfg)
+                msg = f"已準備 {waiting} 張並開啟 Glaze：選取待處理資料夾的圖、輸出到「Glaze 完成」資料夾，完成後會自動匯入"
+            except RuntimeError as e:
+                msg = f"已準備 {waiting} 張，但無法開啟 Glaze：{e}"
+            with state.lock:
+                job["message"] = msg
+                job["glaze"] = True
     except BaseException as e:  # SystemExit 也要回報給介面
         with state.lock:
             job["status"] = "failed"
@@ -273,4 +396,8 @@ def serve(port: int = 8765, open_browser: bool = True) -> None:
     print(f"ArtVeil 介面：{url}（按 Ctrl+C 結束）")
     if open_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    app.state.start_watcher()
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    finally:
+        app.state.artveil.stop.set()

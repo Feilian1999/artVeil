@@ -30,6 +30,8 @@ def ledger_path() -> Path:
 
 
 DEFAULT_OUTPUT_DIR = "~/Pictures/ArtVeil"
+DEFAULT_GLAZE_INPUT = "~/Pictures/ArtVeil-Glaze/1-待處理"
+DEFAULT_GLAZE_OUTPUT = "~/Pictures/ArtVeil-Glaze/2-Glaze完成"
 
 TEMPLATE = """\
 # ArtVeil 設定檔（可用 `artveil ui` 的設定頁編輯）
@@ -67,12 +69,18 @@ enabled = {c2pa_enabled}
 # 會把簽章雜湊送到該服務取得可信時間，能證明作品在某時間點已存在。
 tsa_url = {tsa_url}
 
-[mist]
-# Mist v2 對抗擾動（選填，需要 NVIDIA GPU 或很慢的 CPU，Mac 建議用 Colab 手動處理）
-# command 會在整批圖片上執行一次，{{input_dir}} 與 {{output_dir}} 會被替換。必須加 --resize。
-# 例：cd ~/tools/mist-v2 && conda run -n mist-v2 accelerate launch attacks/mist.py --instance_data_dir {{input_dir}} --output_dir {{output_dir}} --class_data_dir ~/tools/mist-v2/data/class --instance_prompt "a painting" --class_prompt "a painting" --mixed_precision bf16 --resize
-enabled = {mist_enabled}
-command = {mist_command}
+[glaze]
+# Glaze（芝加哥大學，防 AI 模仿畫風）。授權禁止與其他軟體結合，所以分兩階段、由你手動執行 Glaze：
+# 1. ArtVeil 清除 metadata、加浮水印，輸出 PNG 到 input_dir
+# 2. 你用 Glaze App 處理 input_dir 的圖，輸出到 output_dir
+# 3. ArtVeil 匯入 output_dir 的結果，加上聲明與簽章後放到 [output] directory
+enabled = {glaze_enabled}
+input_dir = {glaze_input_dir}
+output_dir = {glaze_output_dir}
+# Glaze App 路徑，留空會自動尋找（/Applications 等）
+app = {glaze_app}
+# 網頁介面開著時，偵測到 Glaze 完成的檔案就自動匯入
+auto_import = {glaze_auto_import}
 """
 
 
@@ -88,8 +96,11 @@ class Config:
     watermark_model: str = "Q"
     c2pa_enabled: bool = True
     tsa_url: str = ""
-    mist_enabled: bool = False
-    mist_command: str = ""
+    glaze_enabled: bool = True
+    glaze_input_dir: str = DEFAULT_GLAZE_INPUT
+    glaze_output_dir: str = DEFAULT_GLAZE_OUTPUT
+    glaze_app: str = ""
+    glaze_auto_import: bool = True
     keep_software: bool = True
     keep_resolution_block: bool = True
 
@@ -98,6 +109,12 @@ class Config:
 
     def output_path(self) -> Path:
         return Path(self.output_dir or DEFAULT_OUTPUT_DIR).expanduser()
+
+    def glaze_input_path(self) -> Path:
+        return Path(self.glaze_input_dir or DEFAULT_GLAZE_INPUT).expanduser()
+
+    def glaze_output_path(self) -> Path:
+        return Path(self.glaze_output_dir or DEFAULT_GLAZE_OUTPUT).expanduser()
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -130,6 +147,15 @@ class Config:
             raise ValueError("JPEG 品質需介於 1–100")
         if self.watermark_model not in ("Q", "P", "B", "C"):
             raise ValueError("浮水印模型需為 Q、P、B 或 C")
+        if self.glaze_enabled:
+            dirs = {
+                "Glaze 待處理資料夾": self.glaze_input_path().resolve(),
+                "Glaze 完成資料夾": self.glaze_output_path().resolve(),
+                "輸出資料夾": self.output_path().resolve(),
+            }
+            if len(set(dirs.values())) < 3:
+                # Glaze 輸出時沿用原檔名：若與待處理同資料夾會覆蓋輸入，與最終輸出同資料夾會混在一起
+                raise ValueError("Glaze 待處理、Glaze 完成、輸出資料夾必須是三個不同的資料夾")
 
 
 def default(name: str) -> Config:
@@ -169,7 +195,7 @@ def load() -> Config:
     output = data.get("output", {})
     wm = data.get("watermark", {})
     c2 = data.get("c2pa", {})
-    mist = data.get("mist", {})
+    glaze = data.get("glaze", {})
     meta = data.get("metadata", {})
     if not artist.get("name"):
         raise SystemExit(f"{path} 缺少 [artist] name")
@@ -184,8 +210,11 @@ def load() -> Config:
         watermark_model=wm.get("model", "Q"),
         c2pa_enabled=bool(c2.get("enabled", True)),
         tsa_url=c2.get("tsa_url", ""),
-        mist_enabled=bool(mist.get("enabled", False)),
-        mist_command=mist.get("command", ""),
+        glaze_enabled=bool(glaze.get("enabled", True)),
+        glaze_input_dir=glaze.get("input_dir", DEFAULT_GLAZE_INPUT),
+        glaze_output_dir=glaze.get("output_dir", DEFAULT_GLAZE_OUTPUT),
+        glaze_app=glaze.get("app", ""),
+        glaze_auto_import=bool(glaze.get("auto_import", True)),
         keep_software=bool(meta.get("keep_software", True)),
         keep_resolution_block=bool(meta.get("keep_resolution_block", True)),
     )

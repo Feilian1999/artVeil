@@ -9,8 +9,8 @@
 | 步驟 | 工具 | 作用 |
 |---|---|---|
 | 1. 清除 metadata | Pillow | 移除 EXIF（相機、GPS 等），套用方向後只保留像素、色彩描述檔、DPI；可設定保留繪圖軟體標記與 Photoshop 解析度資訊 |
-| 2. 對抗擾動（選用） | [Mist v2](https://github.com/psyker-team/mist-v2) | 干擾 AI 模仿畫風；預設關閉，需外部環境 |
-| 3. 隱形浮水印 | [Adobe TrustMark](https://github.com/adobe/trustmark) | 8 碼 ID 藏在像素裡，經截圖、壓縮、縮圖仍可讀回 |
+| 2. 隱形浮水印 | [Adobe TrustMark](https://github.com/adobe/trustmark) | 8 碼 ID 藏在像素裡，經截圖、壓縮、縮圖仍可讀回 |
+| 3. Glaze 干擾（選用） | [Glaze](https://glaze.cs.uchicago.edu) | 干擾 AI 模仿畫風；ArtVeil 自動開啟 Glaze App 並自動匯入結果 |
 | 4. 版權聲明 | EXIF + XMP/IPTC | 作者、版權、PLUS `DataMining` 禁止、`noai, noimageai` |
 | 5. C2PA 簽章 | [c2pa-python](https://github.com/contentauth/c2pa-python) | CAWG 禁止 AI 訓練／推論／資料探勘聲明，簽章後任何修改都會被偵測 |
 
@@ -26,7 +26,7 @@ uv run artveil init --name "你的名字"
 ```
 
 也可以跳過 `init`，直接執行 `uv run artveil ui` 在設定頁完成。`init` 會建立：
-- `~/.artveil/config.toml`：設定檔（版權文字、輸出格式、Mist 指令等）
+- `~/.artveil/config.toml`：設定檔（版權文字、輸出格式、Glaze 資料夾等）
 - `~/.artveil/keys/`：C2PA 簽章用的本機 CA 與私鑰——**請備份，且不要外流**
 
 第一次加浮水印時會自動下載 TrustMark 模型（約 280 MB，裝在 `.venv` 裡）。
@@ -50,8 +50,8 @@ uv run artveil ui
 uv run artveil protect ~/Art/2026
 uv run artveil protect ~/Art/2026 -o ~/Art/published
 
-# 輸出統一轉成 PNG；本次加上 Mist
-uv run artveil protect new.png --format png --mist
+# 輸出統一轉成 PNG
+uv run artveil protect new.png --format png
 
 # 檢查任何一張圖：C2PA 聲明與簽章是否有效、浮水印 ID、對應的作品紀錄
 uv run artveil verify suspicious.jpg
@@ -59,12 +59,23 @@ uv run artveil verify suspicious.jpg
 
 原檔不會被修改。已經處理過的輸出檔會被自動略過，避免重複加浮水印。
 
-## Mist v2
+## Glaze
 
-Mist 需要自己的 Python 環境與 Stable Diffusion 權重，官方只支援 NVIDIA GPU 或很慢的 CPU，Mac 建議用其 [Colab](https://colab.research.google.com/drive/1k5tLNsWTTAkOlkl5d9llf93bJ6csvMuZ) 處理。兩種用法：
+Glaze 是芝加哥大學的免費 App（非開源），沒有命令列，授權條款也禁止與其他軟體結合，所以 ArtVeil 只會「開啟」你安裝的 Glaze，由你在 Glaze 裡按下執行。其餘步驟全自動：
 
-1. **有可用環境**：在 `config.toml` 的 `[mist]` 設定 `command`，ArtVeil 會把整批圖片放進 `{input_dir}`、執行指令、再從 `{output_dir}` 讀回。
-2. **用 Colab**：先在 Colab 跑完 Mist，再把結果丟進 `artveil protect`（Mist 保持關閉），浮水印與簽章會加在擾動之後。
+1. 上傳作品 → ArtVeil 清除 metadata、加隱形浮水印，存成 PNG 到 **待處理資料夾**，並自動開啟 Glaze
+2. 在 Glaze 中選取待處理資料夾的圖，輸出位置設為 **Glaze 完成資料夾**，按 Run
+3. ArtVeil（網頁介面開著時）偵測到完成的檔案，自動寫入聲明、C2PA 簽章，放到輸出資料夾，並清掉中間檔
+
+順序依照 Glaze 官方建議：縮圖、轉檔、加浮水印都在 Glaze 之前；Glaze 之後只做格式轉換與壓縮，不再改動像素。若浮水印被 Glaze 破壞，匯入時會補回並在紀錄中註明。
+
+命令列：
+```bash
+uv run artveil protect new.png        # 準備（Glaze 開啟時）
+uv run artveil glaze-status           # 查看等待 Glaze 的作品
+uv run artveil glaze-import           # 匯入 Glaze 結果
+uv run artveil protect new.png --no-glaze   # 本次不用 Glaze，一次完成
+```
 
 ## 限制
 

@@ -33,15 +33,41 @@ def cmd_protect(args: argparse.Namespace) -> None:
     cfg = config.load()
     if args.no_watermark:
         cfg.watermark_enabled = False
-    if args.mist:
-        cfg.mist_enabled = True
-    if args.no_mist:
-        cfg.mist_enabled = False
+    if args.glaze:
+        cfg.glaze_enabled = True
+    if args.no_glaze:
+        cfg.glaze_enabled = False
     if args.format:
         cfg.output_format = args.format
     out = args.output or cfg.output_path()
     results = pipeline.protect(cfg, args.inputs, out, overwrite=args.overwrite)
-    print(f"\n完成 {len(results)} 張，紀錄已寫入 {config.ledger_path()}")
+    if cfg.glaze_enabled:
+        print(f"\n已準備 {len(results)} 張。請用 Glaze 處理 {cfg.glaze_input_path()} 裡的圖，")
+        print(f"輸出到 {cfg.glaze_output_path()}，再執行 `artveil glaze-import`。")
+    else:
+        print(f"\n完成 {len(results)} 張，紀錄已寫入 {config.ledger_path()}")
+
+
+def cmd_glaze_import(args: argparse.Namespace) -> None:
+    from . import pending, pipeline
+
+    cfg = config.load()
+    results = pipeline.import_glazed(cfg, delete_intermediate=not args.keep)
+    left = len(pending.all_records())
+    print(f"\n匯入 {len(results)} 張" + (f"，還有 {left} 張等待 Glaze" if left else ""))
+
+
+def cmd_glaze_status(args: argparse.Namespace) -> None:
+    from . import pending
+
+    cfg = config.load()
+    recs = pending.all_records()
+    print(f"待處理資料夾：{cfg.glaze_input_path()}")
+    print(f"Glaze 輸出到：{cfg.glaze_output_path()}")
+    if not recs:
+        print("沒有等待 Glaze 的作品")
+    for r in recs:
+        print(f"  {r['id']}  {r['title']}  （{r['created']}）")
 
 
 def cmd_verify(args: argparse.Namespace) -> None:
@@ -122,8 +148,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--format", choices=["same", "png", "jpeg", "webp"])
     s.add_argument("--no-watermark", action="store_true")
     g = s.add_mutually_exclusive_group()
-    g.add_argument("--mist", action="store_true", help="本次啟用 Mist")
-    g.add_argument("--no-mist", action="store_true", help="本次停用 Mist")
+    g.add_argument("--glaze", action="store_true", help="本次走 Glaze 兩階段流程")
+    g.add_argument("--no-glaze", action="store_true", help="本次不用 Glaze，一次完成")
     s.add_argument("--overwrite", action="store_true")
     s.set_defaults(func=cmd_protect)
 
@@ -131,6 +157,13 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("files", nargs="+", type=Path)
     s.add_argument("--model", default="Q")
     s.set_defaults(func=cmd_verify)
+
+    s = sub.add_parser("glaze-import", help="匯入 Glaze 處理完的圖，加上聲明與簽章")
+    s.add_argument("--keep", action="store_true", help="保留待處理與 Glaze 輸出的中間檔")
+    s.set_defaults(func=cmd_glaze_import)
+
+    s = sub.add_parser("glaze-status", help="列出等待 Glaze 的作品")
+    s.set_defaults(func=cmd_glaze_status)
 
     s = sub.add_parser("ui", help="開啟網頁介面（設定與上傳）")
     s.add_argument("--port", type=int, default=8765)

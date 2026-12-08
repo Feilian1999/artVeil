@@ -46,11 +46,28 @@ ArtVeil 的定位：**不自己研發演算法，只把成熟工具串成可批�
 
 ## 4. 採用方案
 
-1. 清除原始 metadata（EXIF、GPS 等）
-2. （選用）Mist v2 對抗擾動
-3. TrustMark 隱形浮水印
+1. 清除原始 metadata（保留 DPI、色彩描述檔、繪圖軟體標記等非隱私資訊）
+2. TrustMark 隱形浮水印
+3. （選用）Glaze —— 必須是最後一個改動像素的步驟（Glaze 官方建議）
 4. 寫入 XMP/IPTC 版權與禁止訓練聲明
-5. C2PA 簽章（含 CAWG 禁止訓練 assertion）——必須最後做，因為簽章綁定像素
+5. C2PA 簽章（含 CAWG 禁止訓練 assertion）——必須最後做，因為簽章綁定檔案內容
+
+### 為什麼從 Mist 改成 Glaze（2026-12-08）
+
+實測 Mist v2 在 Apple Silicon Mac 上不可行：
+- 程式寫死「非 CUDA 即 CPU」，無法用 Mac GPU；上游 CPU 模式還有判斷寫反的 bug（會呼叫 `.cuda()`）
+- 關閉 prior preservation 仍需參考圖，第一次要用 SD 1.5 在 CPU 產生 50 張；測試 10 分鐘連第一張都沒完成
+- 專案自 2024-11 後未更新
+
+Glaze 2.1 有原生 Apple Silicon 版本（使用 Mac GPU），仍在維護。限制：
+- 免費但非開源，沒有命令列或 API
+- 授權（EULA）禁止「permit the whole or any part of the Software to be combined with or become incorporated in any other software」，因此 ArtVeil 只開啟 Glaze App、監看其輸出資料夾，不包裝、不修改 Glaze
+- 官方建議輸入 PNG；縮圖、轉檔、浮水印要在 Glaze 之前；Glaze 之後可任意轉檔壓縮；不要重複 Glaze 同一張圖
+
+### 2025–2026 新研究（尚無可用工具）
+- StyleGuard、StyleProtect（2025）宣稱較能抵抗淨化，未見程式碼
+- [Off-The-Shelf Image-to-Image Models Are All You Need To Defeat Image Protection Schemes（arXiv 2602.22197）](https://arxiv.org/abs/2602.22197)：現成 img2img 模型（FLUX 效果最好）即可洗掉保護
+- [How Well Is My Artwork Protected?（arXiv 2611.22486）](https://arxiv.org/abs/2611.22486)：針對 FLUX 等 DiT 架構的保護是否有效仍不明
 
 ## 參考資料
 - [LightShed — USENIX Security 2025](https://www.usenix.org/conference/usenixsecurity25/presentation/foerster)

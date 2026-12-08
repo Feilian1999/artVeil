@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import struct
 from dataclasses import dataclass
@@ -32,6 +33,27 @@ class Kept:
     software: str | None = None  # EXIF Software
     makernote: bytes | None = None  # 只保留簡短文字型（如 CLIP STUDIO PAINT）
     ps_resolution: bytes | None = None  # Photoshop 區塊中的解析度資訊（resource 1005）
+
+    def to_json(self) -> dict:
+        b64 = lambda b: base64.b64encode(b).decode() if b else None  # noqa: E731
+        return {
+            "icc": b64(self.icc),
+            "dpi": list(self.dpi) if self.dpi else None,
+            "software": self.software,
+            "makernote": b64(self.makernote),
+            "ps_resolution": b64(self.ps_resolution),
+        }
+
+    @classmethod
+    def from_json(cls, d: dict) -> Kept:
+        unb64 = lambda s: base64.b64decode(s) if s else None  # noqa: E731
+        return cls(
+            icc=unb64(d.get("icc")),
+            dpi=tuple(d["dpi"]) if d.get("dpi") else None,
+            software=d.get("software"),
+            makernote=unb64(d.get("makernote")),
+            ps_resolution=unb64(d.get("ps_resolution")),
+        )
 
 
 def _text_makernote(value) -> bytes | None:

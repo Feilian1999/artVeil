@@ -1,4 +1,8 @@
 import io
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
 import time
 
 import pytest
@@ -49,7 +53,8 @@ def test_setup_upload_and_rename(client, tmp_path):
     assert client.post("/api/jobs", files=[("files", ("a.png", png_bytes(), "image/png"))]).status_code == 400
 
     out = tmp_path / "published"
-    cfg = s["config"] | {"artist_name": "測試畫家", "copyright": "© {year} 測試畫家", "output_dir": str(out)}
+    cfg = s["config"] | {"artist_name": "測試畫家", "copyright": "© {year} 測試畫家", "output_dir": str(out),
+                         "glaze_enabled": False}
     r = client.put("/api/settings", json=cfg).json()
     assert r["created_keys"] and certs.exists() and out.is_dir()
     assert config.load().output_dir == str(out)
@@ -79,7 +84,8 @@ def test_invalid_settings_rejected(client):
 def setup(client, tmp_path):
     out = tmp_path / "published"
     cfg = client.get("/api/settings").json()["config"] | {
-        "artist_name": "測試畫家", "copyright": "© {year} 測試畫家", "output_dir": str(out)
+        "artist_name": "測試畫家", "copyright": "© {year} 測試畫家", "output_dir": str(out),
+        "glaze_enabled": False,
     }
     client.put("/api/settings", json=cfg)
     return out
@@ -105,3 +111,36 @@ def test_broken_config_still_loads_settings(client):
     config.config_path().write_text('[artist]\nname = "A"\n[output]\njpeg_quality = "high"\n')
     s = client.get("/api/settings")
     assert s.status_code == 200 and s.json()["config_error"]
+
+
+def test_glaze_flow_with_auto_import(client, tmp_path, monkeypatch):
+    from artveil import glaze as glaze_mod
+    from test_glaze import fake_glaze
+
+    launched = []
+    monkeypatch.setattr(glaze_mod, "launch", lambda cfg: launched.append(cfg) or tmp_path / "Glaze.app")
+    cfg = client.get("/api/settings").json()["config"] | {
+        "artist_name": "測試畫家", "copyright": "© {year} 測試畫家", "output_dir": str(tmp_path / "final"),
+        "glaze_enabled": True, "glaze_input_dir": str(tmp_path / "g-in"), "glaze_output_dir": str(tmp_path / "g-out"),
+    }
+    assert client.put("/api/settings", json=cfg).status_code == 200
+
+    job = wait(client, client.post("/api/jobs", files=[("files", ("作品.png", png_bytes(), "image/png"))]).json()["id"])
+    assert job["files"][0]["status"] == "waiting_glaze" and launched
+    status = client.get("/api/glaze/status").json()
+    assert len(status["pending"]) == 1 and status["ready"] == 0
+
+    fake_glaze(config.load())
+    # 讓檔案看起來已寫完，再啟動自動匯入監看
+    import os
+    for p in (tmp_path / "g-out").iterdir():
+        os.utime(p, (time.time() - 10, time.time() - 10))
+    client.app.state.start_watcher()
+    for _ in range(100):
+        st = client.get("/api/glaze/status").json()
+        if st["import_job"] and st["import_job"]["status"] == "finished":
+            break
+        time.sleep(0.1)
+    assert st["import_job"]["auto"] is True and st["pending"] == []
+    assert (tmp_path / "final" / "作品.png").exists()
+    client.app.state.artveil.stop.set()
