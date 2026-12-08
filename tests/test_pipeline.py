@@ -98,3 +98,53 @@ def test_keep_software_and_resolution_block(home):
     pipeline.protect(cfg, [home / "csp.jpg"], home / "out2")
     off = Image.open(home / "out2" / "csp.jpg")
     assert 0x927C not in off.getexif().get_ifd(0x8769) and "photoshop" not in off.info
+
+
+def test_mist_hook_matches_mist_v2_naming(home, tmp_path):
+    # 模擬 Mist v2：輸出 {步數}_noise_{名稱}.png，存兩個步數，較大步數的版本才是最終結果
+    script = tmp_path / "fake_mist.py"
+    script.write_text(
+        "import sys, pathlib\n"
+        "from PIL import Image\n"
+        "src, dst = map(pathlib.Path, sys.argv[1:3])\n"
+        "for p in src.glob('*.png'):\n"
+        "    img = Image.open(p).convert('RGB')\n"
+        "    img.save(dst / f'5_noise_{p.stem}.png')\n"
+        "    Image.new('RGB', img.size, (0, 0, 255)).save(dst / f'10_noise_{p.stem}.png')\n"
+    )
+    import sys
+
+    cfg = config.load()
+    cfg.mist_enabled = True
+    cfg.watermark_enabled = False
+    cfg.mist_command = f"{sys.executable} {script} {{input_dir}} {{output_dir}}"
+    src = home / "my.art.v2.png"  # 檔名含多個點
+    Image.new("RGB", (120, 80), (255, 0, 0)).save(src)
+    [rec] = pipeline.protect(cfg, [src], home / "out")
+    out = Image.open(rec["output"]).convert("RGB")
+    assert out.size == (120, 80)
+    assert out.getpixel((10, 10)) == (0, 0, 255)  # 取到的是步數 10 的版本
+
+
+def test_mist_batch_survives_corrupt_file_and_loose_names(home, tmp_path):
+    import sys
+
+    script = tmp_path / "fake_mist.py"
+    script.write_text(
+        "import sys, pathlib, shutil\n"
+        "src, dst = map(pathlib.Path, sys.argv[1:3])\n"
+        "for p in src.glob('*.png'): shutil.copy(p, dst / f'{p.stem}_adv.png')\n"
+    )
+    cfg = config.load()
+    cfg.mist_enabled = True
+    cfg.watermark_enabled = False
+    cfg.mist_command = f"{sys.executable} {script} {{input_dir}} {{output_dir}}"
+    good = home / "good.png"
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(good)
+    bad = home / "bad.png"
+    bad.write_bytes(b"\x89PNG\r\n\x1a\nnot really a png")
+    events = []
+    results = pipeline.protect(cfg, [good, bad], home / "out", on_event=events.append)
+    assert [r["title"] for r in results] == ["good"]
+    statuses = {e["name"]: e["status"] for e in events if e["type"] == "file" and e["status"] != "processing"}
+    assert statuses == {"good.png": "done", "bad.png": "error"}

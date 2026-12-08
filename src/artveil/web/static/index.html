@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArtVeil</title>
+<style>
+  :root {
+    --bg: #f6f4f0; --panel: #ffffff; --ink: #1f1d1a; --muted: #6f6a62; --line: #e4dfd6;
+    --accent: #3d5a80; --accent-ink: #fff; --ok: #2f7d4f; --warn: #a86a12; --err: #b3392f;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171614; --panel: #201f1c; --ink: #ece8e1; --muted: #a39d92; --line: #34322d;
+      --accent: #8fb0d9; --accent-ink: #10151c; --ok: #6cc28f; --warn: #e0a64a; --err: #ef7b70; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif; }
+  header { display: flex; align-items: center; gap: 24px; padding: 18px 32px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .02em; }
+  header h1 small { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+  nav { display: flex; gap: 4px; }
+  nav button { border: 0; background: none; color: var(--muted); padding: 6px 14px; border-radius: 8px; font: inherit; cursor: pointer; }
+  nav button.active { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+  main { max-width: 860px; margin: 28px auto 64px; padding: 0 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 24px; margin-bottom: 18px; }
+  .panel h2 { font-size: 15px; margin: 0 0 14px; }
+  form h2:not(:first-child) { margin-top: 30px; padding-top: 20px; border-top: 1px solid var(--line); }
+  .hint { color: var(--muted); font-size: 13px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .dest { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .dest code { flex: 1; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
+    font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button.btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 7px 14px;
+    border-radius: 8px; font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; }
+  button.btn:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  #drop { border: 2px dashed var(--line); border-radius: var(--radius); padding: 42px 20px; text-align: center; cursor: pointer;
+    transition: border-color .15s, background .15s; }
+  #drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  #drop strong { display: block; font-size: 16px; margin-bottom: 4px; }
+  .progress { margin: 18px 0 6px; height: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 99px; overflow: hidden; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .25s; }
+  .progress.done > div { background: var(--ok); }
+  .progress.failed > div { background: var(--err); }
+  #status { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); min-height: 20px; }
+  ul.files { list-style: none; padding: 0; margin: 14px 0 0; }
+  ul.files li { display: grid; grid-template-columns: 48px 1fr auto; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+  ul.files img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: var(--bg); }
+  .fname { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fmeta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+  .s-queued, .s-uploading { color: var(--muted); } .s-processing { color: var(--accent); }
+  .s-done { color: var(--ok); } .s-skipped { color: var(--warn); } .s-error { color: var(--err); }
+  .link { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; padding: 0; }
+  form .field { display: grid; grid-template-columns: 170px 1fr; gap: 6px 16px; align-items: start; margin-bottom: 14px; }
+  form label.lbl { padding-top: 7px; font-size: 14px; }
+  form input[type=text], form input[type=number], form select {
+    width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; }
+  form .check { display: flex; align-items: center; gap: 8px; padding-top: 6px; font-size: 14px; }
+  form .sub { grid-column: 2; color: var(--muted); font-size: 12px; margin-top: -2px; }
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+    padding: 9px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  .notice { border-left: 3px solid var(--warn); padding: 8px 12px; background: color-mix(in srgb, var(--warn) 8%, transparent); border-radius: 6px; font-size: 13px; margin-bottom: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ArtVeil<small>v__VERSION__</small></h1>
+  <nav>
+    <button data-tab="upload" class="active">上傳處理</button>
+    <button data-tab="settings">設定</button>
+  </nav>
+</header>
+
+<main>
+  <!-- 上傳 -->
+  <section id="tab-upload">
+    <div class="notice" id="setup-notice" hidden>第一次使用：請先到「設定」填寫作者名稱並儲存，會同時建立簽章憑證。</div>
+    <div class="panel">
+      <div class="dest">
+        <span class="hint">輸出到</span>
+        <code id="dest-path">—</code>
+        <button class="btn" id="dest-change">變更</button>
+        <button class="btn" id="dest-open">開啟</button>
+      </div>
+      <div id="drop">
+        <strong>拖曳圖片到這裡，或點一下選擇檔案</strong>
+        <span class="hint">JPEG、PNG、WebP、TIFF…可一次多張。原檔不會被修改。</span>
+        <input type="file" id="file-input" accept=".jpg,.jpeg,.png,.webp,.tif,.tiff,.bmp,.gif,.heic" multiple hidden>
+      </div>
+      <div class="progress" id="bar"><div></div></div>
+      <div id="status"><span id="status-text">等待圖片</span><span id="status-count"></span></div>
+      <ul class="files" id="files"></ul>
+    </div>
+  </section>
+
+  <!-- 設定 -->
+  <section id="tab-settings" hidden>
+    <form id="settings" class="panel" autocomplete="off">
+      <h2>作者</h2>
+      <div class="field"><label class="lbl" for="artist_name">作者名稱</label>
+        <input type="text" id="artist_name" name="artist_name" required>
+        <div class="sub">寫入版權聲明、XMP 與 C2PA 簽章</div></div>
+      <div class="field"><label class="lbl" for="copyright">版權聲明</label>
+        <input type="text" id="copyright" name="copyright" placeholder="留空則自動產生">
+        <div class="sub"><code>{year}</code> 會換成處理當年</div></div>
+      <div class="field"><label class="lbl" for="url">作品集網址</label>
+        <input type="text" id="url" name="url" placeholder="選填"></div>
+
+      <h2>輸出</h2>
+      <div class="field"><label class="lbl" for="output_dir">存放位置</label>
+        <div class="row"><input type="text" id="output_dir" name="output_dir"><button type="button" class="btn" id="pick">選擇…</button></div>
+        <div class="sub">處理完的圖片會放在這個資料夾，不存在時會自動建立</div></div>
+      <div class="field"><label class="lbl" for="output_format">輸出格式</label>
+        <select id="output_format" name="output_format">
+          <option value="same">維持原格式</option><option value="jpeg">JPEG</option>
+          <option value="png">PNG</option><option value="webp">WebP</option>
+        </select></div>
+      <div class="field"><label class="lbl" for="jpeg_quality">JPEG / WebP 品質</label>
+        <input type="number" id="jpeg_quality" name="jpeg_quality" min="1" max="100">
+        <div class="sub">建議 95；越高檔案越大</div></div>
+
+      <h2>保護</h2>
+      <div class="field"><span class="lbl">隱形浮水印</span>
+        <label class="check"><input type="checkbox" name="watermark_enabled"> 加入 TrustMark 浮水印</label>
+        <div class="sub">上傳社群平台後仍可追溯的主要手段</div></div>
+      <div class="field"><span class="lbl">C2PA 簽章</span>
+        <label class="check"><input type="checkbox" name="c2pa_enabled"> 簽章並聲明禁止 AI 訓練</label></div>
+      <div class="field"><label class="lbl" for="tsa_url">時間戳服務</label>
+        <input type="text" id="tsa_url" name="tsa_url" placeholder="選填，例如 http://timestamp.digicert.com">
+        <div class="sub">會把簽章雜湊送到該服務，換取可信的時間證明</div></div>
+      <div class="field"><span class="lbl">Mist 對抗擾動</span>
+        <label class="check"><input type="checkbox" name="mist_enabled"> 啟用</label>
+        <div class="sub">需要另外安裝 Mist v2；Mac 上非常慢</div></div>
+      <div class="field"><label class="lbl" for="mist_command">Mist 指令</label>
+        <input type="text" id="mist_command" name="mist_command" placeholder="cd ~/tools/mist-v2 && conda run -n mist-v2 accelerate launch attacks/mist.py --instance_data_dir {input_dir} --output_dir {output_dir} … --resize">
+        <div class="sub">必須包含 <code>{input_dir}</code>、<code>{output_dir}</code> 與 <code>--resize</code>（否則會輸出 512×512 的壓縮圖）</div></div>
+
+      <h2>保留的原始資訊</h2>
+      <div class="field"><span class="lbl">繪圖軟體標記</span>
+        <label class="check"><input type="checkbox" name="keep_software"> 保留（如 CLIP STUDIO PAINT）</label></div>
+      <div class="field"><span class="lbl">Photoshop 解析度</span>
+        <label class="check"><input type="checkbox" name="keep_resolution_block"> 保留（只保留解析度，其餘清除）</label></div>
+
+      <input type="hidden" name="watermark_model">
+      <div class="actions">
+        <button type="submit" class="btn primary">儲存設定</button>
+        <span class="hint" id="paths"></span>
+      </div>
+    </form>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const TOKEN = "__TOKEN__";
+const $ = (s) => document.querySelector(s);
+let settings = null;
+
+async function api(path, opts = {}) {
+  const headers = { "X-ArtVeil-Token": TOKEN, ...(opts.headers || {}) };
+  const r = await fetch(path, { ...opts, headers });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+  return body;
+}
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+// ---------- 分頁 ----------
+function showTab(name) {
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  $("#tab-upload").hidden = name !== "upload";
+  $("#tab-settings").hidden = name !== "settings";
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+// ---------- 設定 ----------
+async function loadSettings() {
+  settings = await api("/api/settings");
+  const f = $("#settings");
+  for (const [k, v] of Object.entries(settings.config)) {
+    const el = f.elements[k]; if (!el) continue;
+    if (el.type === "checkbox") el.checked = !!v; else el.value = v;
+  }
+  $("#dest-path").textContent = settings.config.output_dir || "—";
+  const notice = $("#setup-notice");
+  if (settings.config_error) { notice.textContent = settings.config_error; notice.hidden = false; }
+  else { notice.textContent = "第一次使用：請先到「設定」填寫作者名稱並儲存，會同時建立簽章憑證。"; notice.hidden = settings.configured; }
+  $("#paths").textContent = `設定與金鑰存放於 ${settings.home}`;
+  if (!settings.configured) showTab("settings");
+}
+
+$("#settings").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target, data = {};
+  for (const el of f.elements) {
+    if (!el.name) continue;
+    data[el.name] = el.type === "checkbox" ? el.checked : el.value;
+  }
+  if (!data.copyright.trim()) data.copyright = `© {year} ${data.artist_name}. All rights reserved. No AI training.`;
+  try {
+    const r = await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+    await loadSettings();
+    toast(r.created_keys ? "已儲存，並建立了簽章憑證（請記得備份）" : "設定已儲存");
+  } catch (err) { toast(err.message); }
+};
+
+async function pickFolder() {
+  try {
+    const r = await api("/api/pick-folder", { method: "POST" });
+    return r.path;
+  } catch (err) { toast(err.message); return null; }
+}
+$("#pick").onclick = async () => { const p = await pickFolder(); if (p) $("#settings").elements.output_dir.value = p; };
+$("#dest-change").onclick = async () => {
+  if (!settings?.configured) { showTab("settings"); return; }
+  const p = await pickFolder(); if (!p) return;
+  try {
+    await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...settings.config, output_dir: p }) });
+    await loadSettings(); toast("輸出位置已更新");
+  } catch (err) { toast(err.message); }
+};
+$("#dest-open").onclick = () => reveal(settings?.config.output_dir);
+async function reveal(path) {
+  if (!path) return;
+  try { await api("/api/reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }); }
+  catch (err) { toast(err.message); }
+}
+
+// ---------- 上傳 ----------
+const drop = $("#drop"), input = $("#file-input");
+let busy = false;
+drop.onclick = () => !busy && input.click();
+input.onchange = () => { if (input.files.length) start([...input.files]); input.value = ""; };
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => { if (!busy && e.dataTransfer.files.length) start([...e.dataTransfer.files]); });
+
+const LABEL = { queued: "等待中", uploading: "上傳中", processing: "處理中", done: "完成", skipped: "略過", error: "失敗" };
+function setBar(pct, cls = "") {
+  const bar = $("#bar"); bar.className = "progress " + cls; bar.firstElementChild.style.width = Math.round(pct) + "%";
+}
+function setStatus(text, count = "") { $("#status-text").textContent = text; $("#status-count").textContent = count; }
+
+function renderFiles(files, thumbs) {
+  const ul = $("#files"); ul.innerHTML = "";
+  files.forEach((f, i) => {
+    const li = document.createElement("li");
+    const img = document.createElement("img"); if (thumbs[f.name]) img.src = thumbs[f.name];
+    const mid = document.createElement("div");
+    const name = document.createElement("div"); name.className = "fname"; name.textContent = f.name;
+    const meta = document.createElement("div"); meta.className = "fmeta";
+    if (f.status === "done") {
+      meta.textContent = `浮水印 ${f.watermark_id || "—"} · `;
+      const a = document.createElement("button"); a.className = "link"; a.textContent = "在 Finder 中顯示";
+      a.onclick = () => reveal(f.output); meta.appendChild(a);
+      meta.title = f.output;
+    } else if (f.message) meta.textContent = f.message;
+    mid.append(name, meta);
+    const badge = document.createElement("span"); badge.className = `badge s-${f.status}`; badge.textContent = LABEL[f.status] || f.status;
+    li.append(img, mid, badge); ul.appendChild(li);
+  });
+}
+
+async function start(files) {
+  if (!settings?.configured) { toast("請先完成設定"); showTab("settings"); return; }
+  busy = true; drop.style.opacity = .6;
+  const thumbs = {};
+  files.forEach(f => { if (f.type.startsWith("image/")) thumbs[f.name] = URL.createObjectURL(f); });
+  renderFiles(files.map(f => ({ name: f.name, status: "uploading" })), thumbs);
+  // 進度條：上傳佔前 20%，處理佔後 80%
+  setBar(0); setStatus("上傳中…", `0 / ${files.length}`);
+  const fd = new FormData(); files.forEach(f => fd.append("files", f, f.name));
+  try {
+    const job = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/jobs"); xhr.setRequestHeader("X-ArtVeil-Token", TOKEN);
+      xhr.upload.onprogress = e => { if (e.lengthComputable) { setBar(e.loaded / e.total * 20); setStatus(`上傳中… ${Math.round(e.loaded / e.total * 100)}%`); } };
+      xhr.onload = () => { let b = {}; try { b = JSON.parse(xhr.responseText); } catch {}
+        xhr.status < 300 ? resolve(b) : reject(new Error(b.detail || `HTTP ${xhr.status}`)); };
+      xhr.onerror = () => reject(new Error("上傳失敗，伺服器是否還在執行？"));
+      xhr.send(fd);
+    });
+    await poll(job.id, thumbs);
+  } catch (err) {
+    setBar(100, "failed"); setStatus(err.message); toast(err.message);
+  } finally { busy = false; drop.style.opacity = 1; }
+}
+
+async function poll(id, thumbs) {
+  for (;;) {
+    const job = await api(`/api/jobs/${id}`);
+    const rows = [...job.files, ...job.rejected];
+    renderFiles(rows, thumbs);
+    const pct = job.total ? job.done / job.total : 1;
+    const finished = job.status === "finished" || job.status === "failed";
+    setBar(20 + pct * 80, finished ? (job.status === "failed" ? "failed" : "done") : "");
+    setStatus(job.message, `${job.done} / ${job.total}`);
+    if (finished) {
+      if (job.status === "finished") toast(job.message);
+      return;
+    }
+    await new Promise(r => setTimeout(r, 400));
+  }
+}
+
+loadSettings().catch(err => toast(err.message));
+</script>
+</body>
+</html>

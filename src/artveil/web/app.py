@@ -1,0 +1,276 @@
+"""本機網頁介面：設定頁 + 上傳處理頁。
+
+只監聽 127.0.0.1。每個 API 請求都要帶啟動時產生的隨機 token（X-ArtVeil-Token），
+並檢查 Host 標頭，避免其他網站透過瀏覽器呼叫本機 API（CSRF / DNS rebinding）。
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import tomllib
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from .. import __version__, certs, config, pipeline
+from ..pipeline import truncate_utf8
+
+STATIC = Path(__file__).parent / "static"
+_SAFE = re.compile(r"[^\w.\- ()\[\]　-鿿＀-￯]+")
+
+
+class State:
+    def __init__(self, port: int):
+        self.token = secrets.token_urlsafe(24)
+        self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        self.jobs: dict[str, dict] = {}
+        self.lock = threading.Lock()
+        # 單一工作執行緒：模型只載入一次，也避免同時跑多個 torch 推論
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artveil")
+
+
+def _safe_name(name: str) -> str:
+    """暫存用檔名：去掉特殊字元，並依 UTF-8 位元組長度截斷（macOS 檔名上限 255 bytes）。"""
+    p = Path(Path(name).name)
+    stem = _SAFE.sub("_", p.stem).strip(" .") or "image"
+    suffix = _SAFE.sub("_", p.suffix)[:10]
+    return truncate_utf8(stem, 150) + suffix
+
+
+def _config_or_none() -> config.Config | None:
+    try:
+        return config.load()
+    except (SystemExit, ValueError, TypeError, tomllib.TOMLDecodeError):
+        return None
+
+
+def _config_error() -> str | None:
+    try:
+        config.load()
+    except SystemExit:
+        return None  # 尚未設定，不算錯誤
+    except (ValueError, TypeError, tomllib.TOMLDecodeError) as e:
+        return f"設定檔格式錯誤（{config.config_path()}）：{e}。儲存設定會覆寫它。"
+    return None
+
+
+def create_app(port: int) -> FastAPI:
+    state = State(port)
+    app = FastAPI(title="ArtVeil", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.artveil = state
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.headers.get("host") not in state.hosts:
+            return JSONResponse({"detail": "forbidden host"}, status_code=403)
+        if request.url.path.startswith("/api/") and not secrets.compare_digest(
+            request.headers.get("x-artveil-token", ""), state.token
+        ):
+            return JSONResponse({"detail": "invalid token"}, status_code=403)
+        return await call_next(request)
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        return html.replace("__TOKEN__", state.token).replace("__VERSION__", __version__)
+
+    # ---------- 設定 ----------
+
+    @app.get("/api/settings")
+    def get_settings():
+        cfg = _config_or_none()
+        return {
+            "configured": cfg is not None,
+            "config_error": _config_error(),
+            "has_keys": certs.exists(),
+            "config": cfg.to_dict() if cfg else config.default("").to_dict() | {"copyright": ""},
+            "home": str(config.home()),
+            "keys_dir": str(config.keys_dir()),
+            "ledger": str(config.ledger_path()),
+            "platform": sys.platform,
+        }
+
+    @app.put("/api/settings")
+    def put_settings(data: dict = Body(...)):
+        try:
+            cfg = config.Config.from_dict(data)
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e))
+        out = cfg.output_path()
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise HTTPException(400, f"無法建立輸出資料夾 {out}：{e}")
+        config.save(cfg)
+        created_keys = False
+        if cfg.c2pa_enabled and not certs.exists():
+            certs.generate(cfg.artist_name)
+            created_keys = True
+        return {"ok": True, "created_keys": created_keys, "output_dir": str(out)}
+
+    @app.post("/api/pick-folder")
+    def pick_folder():
+        if sys.platform != "darwin":
+            raise HTTPException(501, "目前只支援 macOS 的資料夾選擇視窗，請直接輸入路徑")
+        cfg = _config_or_none()
+        start = cfg.output_path() if cfg else Path.home()
+        while not start.exists() and start != start.parent:
+            start = start.parent
+        start_str = str(start).replace("\\", "\\\\").replace('"', '\\"')
+        script = [
+            "-e", "tell me to activate",
+            "-e", f'POSIX path of (choose folder with prompt "選擇處理後圖片的存放位置" '
+                  f'default location (POSIX file "{start_str}"))',
+        ]  # fmt: skip
+        r = subprocess.run(["osascript", *script], capture_output=True, text=True)
+        if r.returncode != 0:  # 使用者按取消
+            return {"path": None}
+        return {"path": r.stdout.strip().rstrip("/") or "/"}
+
+    @app.post("/api/reveal")
+    def reveal(data: dict = Body(...)):
+        """在 Finder 中顯示輸出檔，或開啟輸出資料夾。只接受輸出資料夾內的路徑。"""
+        cfg = _config_or_none()
+        if cfg is None:
+            raise HTTPException(400, "尚未設定")
+        root = cfg.output_path().resolve()
+        path = Path(str(data.get("path", ""))).expanduser().resolve()
+        if path != root and root not in path.parents:
+            raise HTTPException(403, "只能開啟輸出資料夾內的檔案")
+        if not path.exists():
+            raise HTTPException(404, "找不到檔案")
+        if sys.platform != "darwin":
+            raise HTTPException(501, "目前只支援 macOS")
+        # 資料夾用 open 開啟；其他（含 .app 之類的套件）一律用 -R 只在 Finder 中標示
+        if path.is_dir() and path.suffix == "":
+            subprocess.run(["open", str(path)], check=False)
+        else:
+            subprocess.run(["open", "-R", str(path)], check=False)
+        return {"ok": True}
+
+    # ---------- 處理 ----------
+
+    @app.post("/api/jobs")
+    def create_job(files: list[UploadFile]):
+        cfg = _config_or_none()
+        if cfg is None:
+            raise HTTPException(400, "請先到「設定」填寫作者名稱並儲存")
+        if cfg.c2pa_enabled and not certs.exists():
+            raise HTTPException(400, "找不到簽章憑證，請到「設定」按儲存以建立")
+        if not files:
+            raise HTTPException(400, "沒有檔案")
+
+        job_id = uuid.uuid4().hex[:12]
+        tmp = config.home() / "uploads" / job_id
+        tmp.mkdir(parents=True, exist_ok=True)
+        paths: list[Path] = []
+        names: dict[Path, str] = {}
+        rows = []
+        try:
+            for i, f in enumerate(files):
+                original = Path(f.filename or f"image{i}").name
+                ext = Path(original).suffix.lower()
+                if ext not in pipeline.SUPPORTED_IN:
+                    rows.append({"name": original, "status": "error", "message": "不支援的檔案格式"})
+                    continue
+                p = tmp / f"{i:03d}_{_safe_name(original)}"
+                with p.open("wb") as out:
+                    shutil.copyfileobj(f.file, out)
+                paths.append(p.resolve())
+                names[p.resolve()] = original
+        except OSError as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise HTTPException(500, f"儲存上傳檔案失敗：{e}")
+        job = {
+            "id": job_id,
+            "status": "queued",
+            "message": "排隊中…",
+            "output_dir": str(cfg.output_path()),
+            "rejected": rows,
+            "files": [{"name": names[p], "status": "queued"} for p in paths],
+            "total": len(paths),
+            "done": 0,
+        }
+        if not paths:
+            job["status"] = "finished"
+            job["message"] = "沒有可處理的圖片"
+            shutil.rmtree(tmp, ignore_errors=True)
+        with state.lock:
+            state.jobs[job_id] = job
+            snapshot = copy.deepcopy(job)
+        if paths:
+            state.worker.submit(_run_job, state, job, cfg, paths, names, tmp)
+        return snapshot
+
+    @app.get("/api/jobs/{job_id}")
+    def get_job(job_id: str):
+        with state.lock:
+            job = state.jobs.get(job_id)
+            if not job:
+                raise HTTPException(404, "找不到這個工作")
+            # 回傳複本：工作執行緒會同時修改 job，序列化發生在鎖外
+            return copy.deepcopy(job)
+
+    def warm_up():
+        # 先在背景載入浮水印模型，第一張圖就不用等
+        cfg = _config_or_none()
+        if cfg and cfg.watermark_enabled:
+            from .. import watermark
+
+            watermark._tm(cfg.watermark_model)
+
+    state.worker.submit(warm_up)
+    return app
+
+
+def _run_job(state: State, job: dict, cfg: config.Config, paths, names, tmp: Path) -> None:
+    def on_event(e: dict) -> None:
+        with state.lock:
+            if e["type"] == "stage":
+                job["message"] = e["message"]
+            elif e["type"] == "file":
+                row = job["files"][e["index"]]
+                row.update({k: v for k, v in e.items() if k not in ("type", "index")})
+                if e["status"] == "processing":
+                    job["message"] = f"處理中：{e['name']}"
+                else:
+                    job["done"] = sum(r["status"] in ("done", "skipped", "error") for r in job["files"])
+
+    with state.lock:
+        job["status"] = "running"
+        job["message"] = "準備中…"
+    try:
+        out_dir = cfg.output_path()
+        pipeline.protect(cfg, paths, out_dir, conflict="rename", on_event=on_event, names=names)
+        with state.lock:
+            ok = sum(r["status"] == "done" for r in job["files"])
+            job["status"] = "finished"
+            job["message"] = f"完成 {ok} / {job['total']} 張"
+    except BaseException as e:  # SystemExit 也要回報給介面
+        with state.lock:
+            job["status"] = "failed"
+            job["message"] = str(e) or type(e).__name__
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def serve(port: int = 8765, open_browser: bool = True) -> None:
+    import webbrowser
+
+    import uvicorn
+
+    app = create_app(port)
+    url = f"http://127.0.0.1:{port}/"
+    print(f"ArtVeil 介面：{url}（按 Ctrl+C 結束）")
+    if open_browser:
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

@@ -39,7 +39,8 @@ def cmd_protect(args: argparse.Namespace) -> None:
         cfg.mist_enabled = False
     if args.format:
         cfg.output_format = args.format
-    results = pipeline.protect(cfg, args.inputs, args.output, overwrite=args.overwrite)
+    out = args.output or cfg.output_path()
+    results = pipeline.protect(cfg, args.inputs, out, overwrite=args.overwrite)
     print(f"\n完成 {len(results)} 張，紀錄已寫入 {config.ledger_path()}")
 
 
@@ -99,6 +100,12 @@ def cmd_verify(args: argparse.Namespace) -> None:
             print("紀錄：本機 ledger 中沒有相符項目")
 
 
+def cmd_ui(args: argparse.Namespace) -> None:
+    from .web.app import serve
+
+    serve(port=args.port, open_browser=not args.no_browser)
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="artveil", description="保護作品不被 AI 拿去訓練：metadata 聲明 + 隱形浮水印 + C2PA 簽章 +（選用）Mist 擾動")
     p.add_argument("--version", action="version", version=__version__)
@@ -111,7 +118,7 @@ def main(argv: list[str] | None = None) -> None:
 
     s = sub.add_parser("protect", help="保護圖片（檔案或資料夾）")
     s.add_argument("inputs", nargs="+", type=Path)
-    s.add_argument("-o", "--output", type=Path, default=Path("protected"), help="輸出資料夾（預設 ./protected）")
+    s.add_argument("-o", "--output", type=Path, help="輸出資料夾（預設為設定檔中的 [output] directory）")
     s.add_argument("--format", choices=["same", "png", "jpeg", "webp"])
     s.add_argument("--no-watermark", action="store_true")
     g = s.add_mutually_exclusive_group()
@@ -124,6 +131,11 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("files", nargs="+", type=Path)
     s.add_argument("--model", default="Q")
     s.set_defaults(func=cmd_verify)
+
+    s = sub.add_parser("ui", help="開啟網頁介面（設定與上傳）")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--no-browser", action="store_true", help="不要自動開瀏覽器")
+    s.set_defaults(func=cmd_ui)
 
     args = p.parse_args(argv)
     try:

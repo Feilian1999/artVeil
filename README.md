@@ -25,7 +25,7 @@ uv sync
 uv run artveil init --name "你的名字"
 ```
 
-`init` 會建立：
+也可以跳過 `init`，直接執行 `uv run artveil ui` 在設定頁完成。`init` 會建立：
 - `~/.artveil/config.toml`：設定檔（版權文字、輸出格式、Mist 指令等）
 - `~/.artveil/keys/`：C2PA 簽章用的本機 CA 與私鑰——**請備份，且不要外流**
 
@@ -33,8 +33,21 @@ uv run artveil init --name "你的名字"
 
 ## 使用
 
+### 網頁介面
+
 ```bash
-# 保護單張或整個資料夾，輸出到 ./protected
+uv run artveil ui
+```
+
+會自動開啟瀏覽器（只在本機 127.0.0.1 執行）：
+- **設定**：作者、版權、輸出資料夾（可用 macOS 選擇視窗挑選）、格式、各項保護開關。第一次儲存時會自動建立簽章憑證。
+- **上傳處理**：拖曳或選擇圖片，顯示上傳與處理進度；完成後可直接在 Finder 中顯示結果。同名檔案會自動改名（`-1`、`-2`），不會覆蓋。
+
+### 命令列
+
+```bash
+# 保護單張或整個資料夾，輸出到設定的資料夾（或用 -o 指定）
+uv run artveil protect ~/Art/2026
 uv run artveil protect ~/Art/2026 -o ~/Art/published
 
 # 輸出統一轉成 PNG；本次加上 Mist
