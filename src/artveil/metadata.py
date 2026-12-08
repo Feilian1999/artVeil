@@ -122,12 +122,9 @@ def load_clean(path, *, keep_software: bool = True, keep_resolution_block: bool 
     return clean, kept
 
 
-def build_xmp(*, artist: str, copyright: str, url: str, title: str, watermark_id: str | None) -> bytes:
+def build_xmp(*, artist: str, copyright: str, url: str, title: str) -> bytes:
     a, c, t = escape(artist), escape(copyright), escape(title)
     web = f"<xmpRights:WebStatement>{escape(url)}</xmpRights:WebStatement>" if url else ""
-    wm = (
-        f"<artveil:WatermarkID>{escape(watermark_id)}</artveil:WatermarkID>" if watermark_id else ""
-    )
     return f"""<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -135,8 +132,7 @@ def build_xmp(*, artist: str, copyright: str, url: str, title: str, watermark_id
     xmlns:dc="http://purl.org/dc/elements/1.1/"
     xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/"
     xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
-    xmlns:plus="http://ns.useplus.org/ldf/xmp/1.0/"
-    xmlns:artveil="urn:artveil:ns:1.0:">
+    xmlns:plus="http://ns.useplus.org/ldf/xmp/1.0/">
    <dc:title><rdf:Alt><rdf:li xml:lang="x-default">{t}</rdf:li></rdf:Alt></dc:title>
    <dc:creator><rdf:Seq><rdf:li>{a}</rdf:li></rdf:Seq></dc:creator>
    <dc:rights><rdf:Alt><rdf:li xml:lang="x-default">{c}</rdf:li></rdf:Alt></dc:rights>
@@ -146,7 +142,6 @@ def build_xmp(*, artist: str, copyright: str, url: str, title: str, watermark_id
    {web}
    <plus:DataMining>{PLUS_DMI}</plus:DataMining>
    <plus:OtherConstraints><rdf:Alt><rdf:li xml:lang="x-default">{NOAI_TOKENS}</rdf:li></rdf:Alt></plus:OtherConstraints>
-   {wm}
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>

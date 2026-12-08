@@ -1,7 +1,7 @@
 """作品紀錄（JSON Lines）。
 
-每處理一張圖就追加一筆：浮水印 ID、原始檔與輸出檔的 SHA-256、時間。
-這是你自己的證據簿：發現疑似盜用時，可用浮水印 ID 或雜湊對回原始檔與處理時間。
+每處理一張圖就追加一筆：原始檔與輸出檔的 SHA-256、時間。
+這是你自己的證據簿：可用雜湊對回原始檔與處理時間。
 """
 
 from __future__ import annotations
@@ -34,10 +34,10 @@ def records() -> Iterator[dict]:
                 yield json.loads(line)
 
 
-def find(*, watermark_id: str | None = None, digest: str | None = None) -> list[dict]:
+def find(*, digest: str | None = None, item_id: str | None = None) -> list[dict]:
     return [
         r
         for r in records()
-        if (watermark_id and r.get("watermark_id") == watermark_id)
+        if (item_id and r.get("id") == item_id)
         or (digest and digest in (r.get("output_sha256"), r.get("source_sha256")))
     ]

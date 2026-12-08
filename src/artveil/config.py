@@ -30,6 +30,7 @@ def ledger_path() -> Path:
 
 
 DEFAULT_OUTPUT_DIR = "~/Pictures/ArtVeil"
+DEFAULT_TSA_URL = "http://timestamp.digicert.com"
 DEFAULT_GLAZE_INPUT = "~/Pictures/ArtVeil-Glaze/1-待處理"
 DEFAULT_GLAZE_OUTPUT = "~/Pictures/ArtVeil-Glaze/2-Glaze完成"
 
@@ -53,25 +54,20 @@ keep_resolution_block = {keep_resolution_block}
 [output]
 # 處理完的圖片放這裡
 directory = {output_dir}
-# same：維持原格式（JPEG/PNG/WebP，其他格式轉 PNG）；也可填 png、jpeg、webp
+# png：無損（預設，Glaze 官方也建議 PNG）；same：維持原格式；也可填 jpeg、webp
 format = {output_format}
 jpeg_quality = {jpeg_quality}
-
-[watermark]
-# Adobe TrustMark 隱形浮水印，metadata 被清掉時仍可追溯
-enabled = {watermark_enabled}
-model = {watermark_model}
 
 [c2pa]
 # C2PA 簽章 + CAWG「禁止 AI 訓練」聲明
 enabled = {c2pa_enabled}
-# 時間戳服務（選填），例如 "http://timestamp.digicert.com"。
-# 會把簽章雜湊送到該服務取得可信時間，能證明作品在某時間點已存在。
+# 時間戳服務：由第三方證明簽署時間，能證明作品在某時間點已存在。
+# 只會送出簽章的雜湊值（不含圖片）。留空則不加時間戳。
 tsa_url = {tsa_url}
 
 [glaze]
 # Glaze（芝加哥大學，防 AI 模仿畫風）。授權禁止與其他軟體結合，所以分兩階段、由你手動執行 Glaze：
-# 1. ArtVeil 清除 metadata、加浮水印，輸出 PNG 到 input_dir
+# 1. ArtVeil 清除 metadata，輸出 PNG 到 input_dir
 # 2. 你用 Glaze App 處理 input_dir 的圖，輸出到 output_dir
 # 3. ArtVeil 匯入 output_dir 的結果，加上聲明與簽章後放到 [output] directory
 enabled = {glaze_enabled}
@@ -90,12 +86,10 @@ class Config:
     copyright: str
     url: str = ""
     output_dir: str = DEFAULT_OUTPUT_DIR
-    output_format: str = "same"
+    output_format: str = "png"
     jpeg_quality: int = 95
-    watermark_enabled: bool = True
-    watermark_model: str = "Q"
     c2pa_enabled: bool = True
-    tsa_url: str = ""
+    tsa_url: str = DEFAULT_TSA_URL
     glaze_enabled: bool = True
     glaze_input_dir: str = DEFAULT_GLAZE_INPUT
     glaze_output_dir: str = DEFAULT_GLAZE_OUTPUT
@@ -145,8 +139,6 @@ class Config:
             raise ValueError(f"不支援的輸出格式：{self.output_format}")
         if not 1 <= self.jpeg_quality <= 100:
             raise ValueError("JPEG 品質需介於 1–100")
-        if self.watermark_model not in ("Q", "P", "B", "C"):
-            raise ValueError("浮水印模型需為 Q、P、B 或 C")
         if self.glaze_enabled:
             dirs = {
                 "Glaze 待處理資料夾": self.glaze_input_path().resolve(),
@@ -193,7 +185,6 @@ def load() -> Config:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     artist = data.get("artist", {})
     output = data.get("output", {})
-    wm = data.get("watermark", {})
     c2 = data.get("c2pa", {})
     glaze = data.get("glaze", {})
     meta = data.get("metadata", {})
@@ -204,12 +195,10 @@ def load() -> Config:
         copyright=artist.get("copyright", f"© {{year}} {artist['name']}"),
         url=artist.get("url", ""),
         output_dir=output.get("directory", DEFAULT_OUTPUT_DIR),
-        output_format=output.get("format", "same").lower(),
+        output_format=output.get("format", "png").lower(),
         jpeg_quality=int(output.get("jpeg_quality", 95)),
-        watermark_enabled=bool(wm.get("enabled", True)),
-        watermark_model=wm.get("model", "Q"),
         c2pa_enabled=bool(c2.get("enabled", True)),
-        tsa_url=c2.get("tsa_url", ""),
+        tsa_url=c2.get("tsa_url", DEFAULT_TSA_URL),
         glaze_enabled=bool(glaze.get("enabled", True)),
         glaze_input_dir=glaze.get("input_dir", DEFAULT_GLAZE_INPUT),
         glaze_output_dir=glaze.get("output_dir", DEFAULT_GLAZE_OUTPUT),

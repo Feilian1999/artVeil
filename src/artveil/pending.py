@@ -1,6 +1,6 @@
 """等待 Glaze 處理的作品。
 
-準備階段把乾淨、已加浮水印的 PNG 放進「待處理」資料夾，檔名為 `{標題}.{ID}.png`，
+準備階段把清除 metadata 後的 PNG 放進「待處理」資料夾，檔名為 `{標題}.{ID}.png`，
 並在 ARTVEIL_HOME/pending/{ID}.json 記下完成時需要的資訊（原始 DPI、色彩描述檔、輸出位置等）。
 你用 Glaze 處理後，匯入階段從檔名中的 ID 對回這筆紀錄。
 """
@@ -9,13 +9,21 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 from pathlib import Path
 
 from . import config
-from .watermark import ALPHABET, ID_LEN
+
+# 去掉易混淆的 0/O/1/I/L
+ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+ID_LEN = 8
 
 # ID 前後不能緊接其他 ID 字元，避免誤判標題中的大寫英數
 ID_PATTERN = re.compile(rf"(?<![{ALPHABET}])([{ALPHABET}]{{{ID_LEN}}})(?![{ALPHABET}])")
+
+
+def new_id() -> str:
+    return "".join(secrets.choice(ALPHABET) for _ in range(ID_LEN))
 
 
 def directory() -> Path:

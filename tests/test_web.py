@@ -54,7 +54,7 @@ def test_setup_upload_and_rename(client, tmp_path):
 
     out = tmp_path / "published"
     cfg = s["config"] | {"artist_name": "測試畫家", "copyright": "© {year} 測試畫家", "output_dir": str(out),
-                         "glaze_enabled": False}
+                         "glaze_enabled": False, "tsa_url": ""}
     r = client.put("/api/settings", json=cfg).json()
     assert r["created_keys"] and certs.exists() and out.is_dir()
     assert config.load().output_dir == str(out)
@@ -65,7 +65,7 @@ def test_setup_upload_and_rename(client, tmp_path):
     ]
     job = wait(client, client.post("/api/jobs", files=files).json()["id"])
     assert job["status"] == "finished"
-    assert job["files"][0]["status"] == "done" and job["files"][0]["watermark_id"]
+    assert job["files"][0]["status"] == "done"
     assert job["rejected"][0]["status"] == "error"
     assert (out / "我的作品.png").exists()
 
@@ -85,7 +85,7 @@ def setup(client, tmp_path):
     out = tmp_path / "published"
     cfg = client.get("/api/settings").json()["config"] | {
         "artist_name": "測試畫家", "copyright": "© {year} 測試畫家", "output_dir": str(out),
-        "glaze_enabled": False,
+        "glaze_enabled": False, "tsa_url": "",
     }
     client.put("/api/settings", json=cfg)
     return out
@@ -121,7 +121,7 @@ def test_glaze_flow_with_auto_import(client, tmp_path, monkeypatch):
     monkeypatch.setattr(glaze_mod, "launch", lambda cfg: launched.append(cfg) or tmp_path / "Glaze.app")
     cfg = client.get("/api/settings").json()["config"] | {
         "artist_name": "測試畫家", "copyright": "© {year} 測試畫家", "output_dir": str(tmp_path / "final"),
-        "glaze_enabled": True, "glaze_input_dir": str(tmp_path / "g-in"), "glaze_output_dir": str(tmp_path / "g-out"),
+        "glaze_enabled": True, "tsa_url": "", "glaze_input_dir": str(tmp_path / "g-in"), "glaze_output_dir": str(tmp_path / "g-out"),
     }
     assert client.put("/api/settings", json=cfg).status_code == 200
 

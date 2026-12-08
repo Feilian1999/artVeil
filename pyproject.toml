@@ -1,7 +1,7 @@
 [project]
 name = "artveil"
 version = "0.1.0"
-description = "Protect artwork from AI training: no-AI declarations, invisible watermark, C2PA signing, optional Mist perturbation"
+description = "Protect artwork from AI training: no-AI declarations, C2PA signing, optional Glaze workflow"
 readme = "README.md"
 authors = [
     { name = "Feilian1999" }
@@ -13,7 +13,6 @@ dependencies = [
     "fastapi>=0.165.2",
     "pillow>=13.0.0",
     "python-multipart>=0.0.34",
-    "trustmark>=0.9.2",
     "uvicorn>=0.56.0",
 ]
 
@@ -27,8 +26,10 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
+    "numpy>=2.5.5",
     "pytest>=9.2.0",
 ]
 
 [tool.pytest.ini_options]
 filterwarnings = ["ignore"]
+markers = ["network: 需要連網（時間戳服務）；用 -m 'not network' 略過"]

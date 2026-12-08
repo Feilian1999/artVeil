@@ -289,12 +289,19 @@ def create_app(port: int) -> FastAPI:
 
     def watch_glaze_output():
         """網頁介面開著時，每幾秒檢查一次 Glaze 輸出資料夾，有完成的檔案就自動匯入。"""
+        last_attempt: frozenset = frozenset()
         while not state.stop.wait(3):
             try:
                 cfg = _config_or_none()
                 if not (cfg and cfg.glaze_enabled and cfg.glaze_auto_import):
                     continue
-                if not _import_running() and glaze.ready_files(cfg):
+                if _import_running():
+                    continue
+                ready = glaze.ready_files(cfg)
+                # 匯入失敗的檔案會留在原處：同一批檔案沒變動就不再自動重試，改用「立即匯入」手動重試
+                signature = frozenset((str(p), p.stat().st_mtime) for p in ready)
+                if ready and signature != last_attempt:
+                    last_attempt = signature
                     _start_import(cfg, auto=True)
             except Exception as e:  # 監看失敗不能讓伺服器掛掉
                 with state.lock:
@@ -302,15 +309,6 @@ def create_app(port: int) -> FastAPI:
 
     app.state.start_watcher = lambda: threading.Thread(target=watch_glaze_output, daemon=True).start()
 
-    def warm_up():
-        # 先在背景載入浮水印模型，第一張圖就不用等
-        cfg = _config_or_none()
-        if cfg and cfg.watermark_enabled:
-            from .. import watermark
-
-            watermark._tm(cfg.watermark_model)
-
-    state.worker.submit(warm_up)
     return app
 
 

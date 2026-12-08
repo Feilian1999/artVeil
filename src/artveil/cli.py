@@ -31,8 +31,6 @@ def cmd_protect(args: argparse.Namespace) -> None:
     from . import pipeline
 
     cfg = config.load()
-    if args.no_watermark:
-        cfg.watermark_enabled = False
     if args.glaze:
         cfg.glaze_enabled = True
     if args.no_glaze:
@@ -73,7 +71,7 @@ def cmd_glaze_status(args: argparse.Namespace) -> None:
 def cmd_verify(args: argparse.Namespace) -> None:
     from PIL import Image
 
-    from . import provenance, watermark
+    from . import provenance
 
     for path in args.files:
         print(f"== {path}")
@@ -81,7 +79,6 @@ def cmd_verify(args: argparse.Namespace) -> None:
         digest = ledger.sha256(data)
         with Image.open(io.BytesIO(data)) as im:
             fmt = im.format or ""
-            img = im.convert("RGB")
 
         mime = provenance.MIME.get(fmt)
         report = provenance.read(data, mime) if mime else None
@@ -94,6 +91,18 @@ def cmd_verify(args: argparse.Namespace) -> None:
             }.get(state, state)
             print(f"C2PA：{label}")
             m = report["manifests"][report["active_manifest"]]
+            codes = {
+                x["code"]
+                for k in ("success", "informational", "failure")
+                for x in report.get("validation_results", {}).get("activeManifest", {}).get(k, [])
+            }
+            sig_time = (m.get("signature_info") or {}).get("time")
+            if "timeStamp.validated" in codes:
+                print(f"  簽署時間：{sig_time}（由時間戳服務證明）")
+            elif sig_time:
+                print(f"  簽署時間：{sig_time}（有時間戳，但未能驗證其可信度）")
+            else:
+                print("  簽署時間：無（簽署時未使用時間戳服務）")
             for a in m.get("assertions", []):
                 if a["label"] == "cawg.training-mining":
                     entries = a["data"]["entries"]
@@ -101,27 +110,17 @@ def cmd_verify(args: argparse.Namespace) -> None:
                 elif a["label"] == "stds.schema-org.CreativeWork":
                     authors = ", ".join(x.get("name", "") for x in a["data"].get("author", []))
                     print(f"  作者：{authors}；{a['data'].get('copyrightNotice', '')}")
-                elif a["label"] == "c2pa.soft-binding":
-                    print(f"  浮水印綁定：{a['data']['blocks'][0]['value']}")
             failures = report.get("validation_results", {}).get("activeManifest", {}).get("failure", [])
             for f in failures:
                 print(f"  ! {f['code']}: {f.get('explanation', '')}")
         else:
             print("C2PA：沒有 manifest（可能已被平台或他人清除）")
 
-        wm_id = None
-        try:
-            wm_id = watermark.detect(img, args.model)
-        except Exception as e:  # 模型不可用時不影響其他檢查
-            print(f"浮水印：無法偵測（{e}）")
-        else:
-            print(f"浮水印：{wm_id or '未偵測到'}")
-
-        hits = ledger.find(watermark_id=wm_id, digest=digest)
+        hits = ledger.find(digest=digest)
         if hits:
             for r in hits:
-                exact = "完全相同的檔案" if digest == r["output_sha256"] else "浮水印相符"
-                print(f"紀錄：{exact} → {r['title']}（{r['time']}，原檔 {r['source']}）")
+                kind = "ArtVeil 輸出檔" if digest == r["output_sha256"] else "處理前的原檔"
+                print(f"紀錄：{kind} → {r['title']}（{r['time']}，原檔 {r['source']}）")
         else:
             print("紀錄：本機 ledger 中沒有相符項目")
 
@@ -133,7 +132,7 @@ def cmd_ui(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="artveil", description="保護作品不被 AI 拿去訓練：metadata 聲明 + 隱形浮水印 + C2PA 簽章 +（選用）Mist 擾動")
+    p = argparse.ArgumentParser(prog="artveil", description="保護作品不被 AI 拿去訓練：metadata 聲明 + C2PA 簽章 +（選用）Glaze 干擾")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -146,16 +145,14 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("inputs", nargs="+", type=Path)
     s.add_argument("-o", "--output", type=Path, help="輸出資料夾（預設為設定檔中的 [output] directory）")
     s.add_argument("--format", choices=["same", "png", "jpeg", "webp"])
-    s.add_argument("--no-watermark", action="store_true")
     g = s.add_mutually_exclusive_group()
     g.add_argument("--glaze", action="store_true", help="本次走 Glaze 兩階段流程")
     g.add_argument("--no-glaze", action="store_true", help="本次不用 Glaze，一次完成")
     s.add_argument("--overwrite", action="store_true")
     s.set_defaults(func=cmd_protect)
 
-    s = sub.add_parser("verify", help="檢查圖片的聲明、簽章、浮水印與紀錄")
+    s = sub.add_parser("verify", help="檢查圖片的聲明、簽章與紀錄")
     s.add_argument("files", nargs="+", type=Path)
-    s.add_argument("--model", default="Q")
     s.set_defaults(func=cmd_verify)
 
     s = sub.add_parser("glaze-import", help="匯入 Glaze 處理完的圖，加上聲明與簽章")

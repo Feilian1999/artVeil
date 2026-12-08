@@ -2,15 +2,14 @@
 
 不使用 Glaze（一次完成）：
 1. 讀圖、清除原始 metadata
-2. TrustMark 浮水印
-3. 編碼並寫入 EXIF/XMP 版權與禁止訓練聲明
-4. C2PA 簽章 —— 必須最後，因為簽章綁定最終的檔案內容
+2. 編碼並寫入 EXIF/XMP 版權與禁止訓練聲明
+3. C2PA 簽章 —— 必須最後，因為簽章綁定最終的檔案內容
 
 使用 Glaze（兩階段，中間由使用者手動執行 Glaze；Glaze 授權禁止與其他軟體結合，無法自動呼叫）：
-- protect()：步驟 1–2，輸出無損 PNG 到「待處理」資料夾。
-  Glaze 官方要求縮圖、轉檔、浮水印都在 Glaze 之前完成，Glaze 必須是最後一個改動像素的步驟。
-- import_glazed()：讀回 Glaze 的輸出，做步驟 3–4。只轉格式與壓縮（Glaze 官方表示之後可任意轉檔壓縮），
-  不再改動像素；若浮水印被 Glaze 破壞才會補回。
+- protect()：步驟 1，輸出無損 PNG 到「待處理」資料夾。
+  Glaze 官方要求縮圖、轉檔都在 Glaze 之前完成，Glaze 必須是最後一個改動像素的步驟。
+- import_glazed()：讀回 Glaze 的輸出，做步驟 2–3。只轉格式與壓縮（Glaze 官方表示之後可任意轉檔壓縮），
+  不改動像素。
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import certs, ledger, metadata, pending, provenance, watermark
+from . import certs, ledger, metadata, pending, provenance
 from .config import Config
 
 SUPPORTED_IN = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".heic"}
@@ -79,8 +78,7 @@ def _print_event(e: Event) -> None:
     elif e["type"] == "end" and e["total"] == 0:
         print(e.get("empty_message") or "沒有找到可處理的圖片（支援 " + "、".join(sorted(SUPPORTED_IN)) + "）")
     elif e["type"] == "file" and e["status"] == "done":
-        wm = f"  [浮水印 {e['watermark_id']}]" if e.get("watermark_id") else ""
-        print(f"✓ {e['name']} → {e['output']}{wm}")
+        print(f"✓ {e['name']} → {e['output']}" + (f"（{e['message']}）" if e.get("message") else ""))
     elif e["type"] == "file" and e["status"] == "waiting_glaze":
         print(f"◐ {e['name']} → {e['output']}（等待 Glaze）")
     elif e["type"] == "file" and e["status"] in ("skipped", "error"):
@@ -163,15 +161,11 @@ def protect(
                 if conflict == "rename":
                     dest = _unique(dest)
             source = name_of(j) if name_of(j) != j.src.name else str(j.src)
-            img, wm_id = j.img, None
-            if cfg.watermark_enabled:
-                wm_id = watermark.new_id()
-                img = watermark.embed(img, wm_id, cfg.watermark_model)
             if cfg.glaze_enabled:
-                record = _stage_for_glaze(cfg, j, img, wm_id, stem, fmt, conflict, source)
+                record = _stage_for_glaze(cfg, j, j.img, stem, fmt, conflict, source)
             else:
                 record = _finalize(
-                    cfg, img, j.kept, fmt, dest, title=stem, wm_id=wm_id, copyright=copyright,
+                    cfg, j.img, j.kept, fmt, dest, title=stem, copyright=copyright,
                     source=source, source_sha256=j.src_sha256,
                 )
         except SystemExit:
@@ -183,16 +177,16 @@ def protect(
             j.img = None  # 釋放記憶體
         results.append(record)
         if cfg.glaze_enabled:
-            file_event(i, j, "waiting_glaze", output=record["staged"], watermark_id=record["watermark_id"])
+            file_event(i, j, "waiting_glaze", output=record["staged"])
         else:
-            file_event(i, j, "done", output=record["output"], watermark_id=record["watermark_id"])
+            file_event(i, j, "done", output=record["output"], message=record.get("warning"))
     emit({"type": "end", "done": len(results), "total": len(jobs)})
     return results
 
 
-def _stage_for_glaze(cfg: Config, j: Job, img: Image.Image, wm_id: str | None, stem: str,
+def _stage_for_glaze(cfg: Config, j: Job, img: Image.Image, stem: str,
                      fmt: str, conflict: str, source: str) -> dict:
-    item_id = wm_id or watermark.new_id()
+    item_id = pending.new_id()
     stage_dir = cfg.glaze_input_path()
     stage_dir.mkdir(parents=True, exist_ok=True)
     staged = stage_dir / f"{truncate_utf8(stem, 180)}.{item_id}.png"
@@ -207,7 +201,6 @@ def _stage_for_glaze(cfg: Config, j: Job, img: Image.Image, wm_id: str | None, s
         "format": fmt,
         "dest_dir": str(j.dest_dir),
         "conflict": conflict,
-        "watermark_id": wm_id,
         "size": list(img.size),
         "alpha": img.mode == "RGBA",
         "kept": j.kept.to_json() if j.kept else {},
@@ -246,13 +239,6 @@ def import_glazed(cfg: Config, *, on_event: OnEvent | None = None, delete_interm
                 notes.append(f"Glaze 輸出尺寸 {img.size} 與原圖 {tuple(rec['size'])} 不同")
             if rec.get("alpha") and img.mode != "RGBA":
                 notes.append("Glaze 輸出沒有透明背景")
-            wm_id = rec.get("watermark_id")
-            reembedded = False
-            if wm_id and cfg.watermark_enabled:
-                if watermark.detect(img, cfg.watermark_model) != wm_id:
-                    img = watermark.embed(img, wm_id, cfg.watermark_model)
-                    reembedded = True
-                    notes.append("浮水印被 Glaze 破壞，已補回")
             dest = Path(rec["dest_dir"]).expanduser() / (rec["title"] + EXT[rec["format"]])
             if dest.exists():
                 if rec.get("conflict") == "skip":
@@ -263,8 +249,8 @@ def import_glazed(cfg: Config, *, on_event: OnEvent | None = None, delete_interm
                     dest = _unique(dest)
             record = _finalize(
                 cfg, img, metadata.Kept.from_json(rec.get("kept") or {}), rec["format"], dest,
-                title=rec["title"], wm_id=wm_id, copyright=copyright, source=rec["source"],
-                source_sha256=rec["source_sha256"], glaze=True, watermark_reembedded=reembedded,
+                title=rec["title"], copyright=copyright, source=rec["source"],
+                source_sha256=rec["source_sha256"], glaze=True, item_id=rec["id"],
             )
         except Exception as e:  # 單張失敗不影響整批
             emit({"type": "file", "index": i, "name": name, "status": "error", "message": f"{type(e).__name__}: {e}"})
@@ -276,17 +262,19 @@ def import_glazed(cfg: Config, *, on_event: OnEvent | None = None, delete_interm
             path.unlink(missing_ok=True)
         results.append(record)
         emit({"type": "file", "index": i, "name": name, "status": "done", "output": record["output"],
-              "watermark_id": wm_id, "message": "；".join(notes) or None})
+              "message": "；".join(notes + [record["warning"]] if record.get("warning") else notes) or None})
     emit({"type": "end", "done": len(results), "total": len(candidates),
           "empty_message": f"{glazed_dir} 裡沒有可匯入的 Glaze 結果（{len(pending.all_records())} 張等待中）"})
     return results
 
 
 def _finalize(cfg: Config, img: Image.Image, kept: metadata.Kept | None, fmt: str, dest: Path, *,
-              title: str, wm_id: str | None, copyright: str, source: str, source_sha256: str,
-              glaze: bool = False, watermark_reembedded: bool = False) -> dict:
+              title: str, copyright: str, source: str, source_sha256: str,
+              glaze: bool = False, item_id: str | None = None) -> dict:
+    warning = None
+    timestamped = False
     xmp = metadata.build_xmp(
-        artist=cfg.artist_name, copyright=copyright, url=cfg.url, title=title, watermark_id=wm_id
+        artist=cfg.artist_name, copyright=copyright, url=cfg.url, title=title
     )
     data = metadata.encode(
         img,
@@ -303,10 +291,18 @@ def _finalize(cfg: Config, img: Image.Image, kept: metadata.Kept | None, fmt: st
             artist=cfg.artist_name,
             copyright=copyright,
             url=cfg.url,
-            watermark_id=wm_id,
-            watermark_alg=watermark.algorithm(cfg.watermark_model),
         )
-        data = provenance.sign(data, fmt, manifest, cfg.tsa_url)
+        try:
+            signed = provenance.sign(data, fmt, manifest, cfg.tsa_url)
+            timestamped = bool(cfg.tsa_url)
+        except Exception:
+            if not cfg.tsa_url:
+                raise
+            # 時間戳服務連不上（離線、服務中斷）時改用不含時間戳的簽章，不讓整張失敗
+            signed = provenance.sign(data, fmt, manifest, "")
+            timestamped = False
+            warning = "時間戳服務無法連線，這張的簽章沒有可信時間戳"
+        data = signed
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
@@ -317,12 +313,13 @@ def _finalize(cfg: Config, img: Image.Image, kept: metadata.Kept | None, fmt: st
         "source_sha256": source_sha256,
         "output": str(dest),
         "output_sha256": ledger.sha256(data),
-        "watermark_id": wm_id,
-        "watermark_alg": watermark.algorithm(cfg.watermark_model) if wm_id else None,
         "glaze": glaze,
         "c2pa": cfg.c2pa_enabled,
+        "timestamp": timestamped,
     }
-    if watermark_reembedded:
-        record["watermark_reembedded"] = True
+    if warning:
+        record["warning"] = warning
+    if item_id:
+        record["id"] = item_id
     ledger.append(record)
     return record

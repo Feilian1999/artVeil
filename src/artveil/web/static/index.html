@@ -137,22 +137,19 @@
         <div class="sub">處理完的圖片會放在這個資料夾，不存在時會自動建立</div></div>
       <div class="field"><label class="lbl" for="output_format">輸出格式</label>
         <select id="output_format" name="output_format">
-          <option value="same">維持原格式</option><option value="jpeg">JPEG</option>
-          <option value="png">PNG</option><option value="webp">WebP</option>
+          <option value="png">PNG（無損，建議）</option><option value="same">維持原格式</option>
+          <option value="jpeg">JPEG</option><option value="webp">WebP</option>
         </select></div>
       <div class="field"><label class="lbl" for="jpeg_quality">JPEG / WebP 品質</label>
         <input type="number" id="jpeg_quality" name="jpeg_quality" min="1" max="100">
         <div class="sub">建議 95；越高檔案越大</div></div>
 
       <h2>保護</h2>
-      <div class="field"><span class="lbl">隱形浮水印</span>
-        <label class="check"><input type="checkbox" name="watermark_enabled"> 加入 TrustMark 浮水印</label>
-        <div class="sub">上傳社群平台後仍可追溯的主要手段</div></div>
       <div class="field"><span class="lbl">C2PA 簽章</span>
         <label class="check"><input type="checkbox" name="c2pa_enabled"> 簽章並聲明禁止 AI 訓練</label></div>
       <div class="field"><label class="lbl" for="tsa_url">時間戳服務</label>
-        <input type="text" id="tsa_url" name="tsa_url" placeholder="選填，例如 http://timestamp.digicert.com">
-        <div class="sub">會把簽章雜湊送到該服務，換取可信的時間證明</div></div>
+        <input type="text" id="tsa_url" name="tsa_url" placeholder="留空即關閉；預設 http://timestamp.digicert.com">
+        <div class="sub">預設開啟：每次簽章會把簽章雜湊（不含圖片）送到該服務，換取可信的時間證明。清空此欄即關閉；連不上時會改用不含時間戳的簽章</div></div>
       <h2>Glaze 干擾</h2>
       <div class="field"><span class="lbl">使用 Glaze</span>
         <label class="check"><input type="checkbox" name="glaze_enabled"> 處理完自動開啟 Glaze，Glaze 完成後自動匯入</label>
@@ -176,7 +173,6 @@
       <div class="field"><span class="lbl">Photoshop 解析度</span>
         <label class="check"><input type="checkbox" name="keep_resolution_block"> 保留（只保留解析度，其餘清除）</label></div>
 
-      <input type="hidden" name="watermark_model">
       <div class="actions">
         <button type="submit" class="btn primary">儲存設定</button>
         <span class="hint" id="paths"></span>
@@ -291,7 +287,7 @@ function renderFiles(files, thumbs, ul = $("#files")) {
     const name = document.createElement("div"); name.className = "fname"; name.textContent = f.name;
     const meta = document.createElement("div"); meta.className = "fmeta";
     if (f.status === "done" || f.status === "waiting_glaze") {
-      meta.textContent = `浮水印 ${f.watermark_id || "—"}${f.message ? " · " + f.message : ""} · `;
+      meta.textContent = f.message ? `${f.message} · ` : "";
       const a = document.createElement("button"); a.className = "link"; a.textContent = "在 Finder 中顯示";
       a.onclick = () => reveal(f.output); meta.appendChild(a);
       meta.title = f.output;
