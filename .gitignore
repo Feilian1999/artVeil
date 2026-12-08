@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# 處理結果與私密資料不進 git
+protected/
+.artveil/
+*.key

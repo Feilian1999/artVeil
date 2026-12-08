@@ -1,0 +1,30 @@
+[project]
+name = "artveil"
+version = "0.1.0"
+description = "Protect artwork from AI training: no-AI declarations, invisible watermark, C2PA signing, optional Mist perturbation"
+readme = "README.md"
+authors = [
+    { name = "Feilian1999" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "c2pa-python>=0.39.1",
+    "cryptography>=51.0.1",
+    "pillow>=13.0.0",
+    "trustmark>=0.9.2",
+]
+
+[project.scripts]
+artveil = "artveil:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+filterwarnings = ["ignore"]
